@@ -77,7 +77,7 @@ export const LogistikDistribusiView: React.FC<LogistikDistribusiViewProps> = ({
             list.push({
               id: `${tx.no_bku || 'BNU'}-${idx}-${kategori}`,
               namaBarang: item.uraian_barang || 'Barang Persediaan BOSP',
-              spesifikasi: `Belanja ${tx.tanggal.split('-')[1] ? ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'][parseInt(tx.tanggal.split('-')[1]) - 1] || 'Februari' : 'Februari'}`,
+              spesifikasi: item.uraian_barang || 'Barang Persediaan BOSP',
               kategori,
               satuan: item.satuan || 'buah',
               totalVolume: item.volume || 1,
@@ -339,7 +339,7 @@ export const LogistikDistribusiView: React.FC<LogistikDistribusiViewProps> = ({
             return {
               no: 0,
               namaBarang: b.namaBarang,
-              spesifikasi: b.spesifikasi || '-',
+              spesifikasi: b.namaBarang || b.spesifikasi || '-',
               jumlah: alloc.qty,
               satuan: b.satuan || 'buah',
               keperluan: alloc.keperluan || b.keperluanDefault || '-'

@@ -371,7 +371,7 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
           list.push({
             id: safeId,
             namaBarang,
-            spesifikasi: tx.keterangan || `Belanja ${metadata.bulanTahun || 'BOSP'}`,
+            spesifikasi: namaBarang,
             kategori,
             satuan: rawSatuan,
             totalVolume: item.volume && item.volume > 0 ? item.volume : 1,
@@ -1044,7 +1044,7 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
             return {
               no: 0,
               namaBarang: b.namaBarang,
-              spesifikasi: b.spesifikasi || '-',
+              spesifikasi: b.namaBarang || b.spesifikasi || '-',
               jumlah: alloc.qty,
               satuan: displaySatuan,
               keperluan: alloc.keperluan || b.keperluanDefault || '-'
@@ -1181,7 +1181,7 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
     const newItem: LogistikBarang = {
       id: `manual-${Date.now()}`,
       namaBarang: newItemForm.namaBarang || 'Barang Baru',
-      spesifikasi: newItemForm.spesifikasi || 'Pengadaan BOSP',
+      spesifikasi: newItemForm.namaBarang || newItemForm.spesifikasi || 'Pengadaan BOSP',
       kategori: (newItemForm.kategori as 'ATK' | 'ALKEB') || 'ATK',
       satuan: rawSatuan,
       totalVolume: Number(newItemForm.totalVolume) || 1,
