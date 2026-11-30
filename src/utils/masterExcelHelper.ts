@@ -76,6 +76,69 @@ function normalizeRowKeys(row: Record<string, any>): Record<string, any> {
 }
 
 /**
+ * Ekstrak Jenis Kelamin ('L' | 'P') secara akurat dari berbagai variasi nama kolom & isi sel Excel
+ */
+function extractJenisKelamin(nr: Record<string, any>): 'L' | 'P' {
+  let rawVal =
+    nr.jeniskelamin ??
+    nr.jeniskelaminlp ??
+    nr.jk ??
+    nr.jklp ??
+    nr.kelamin ??
+    nr.lp ??
+    nr.gender ??
+    nr.sex;
+
+  if (rawVal === undefined || cleanStr(rawVal) === '') {
+    const matchedKey = Object.keys(nr).find(
+      (k) =>
+        k.includes('jeniskelamin') ||
+        k.includes('kelamin') ||
+        k === 'jk' ||
+        k.startsWith('jk') ||
+        k === 'lp' ||
+        k.includes('gender')
+    );
+    if (matchedKey) {
+      rawVal = nr[matchedKey];
+    }
+  }
+
+  const val = cleanStr(rawVal).toUpperCase().replace(/[^A-Z]/g, '');
+  if (!val) return 'L';
+
+  // Cek penanda laki-laki eksplisit lebih dulu (agar 'PRIA' tidak tertangkap awalan 'P')
+  if (
+    val === 'L' ||
+    val === 'LK' ||
+    val === 'LAKILAKI' ||
+    val === 'LAKI' ||
+    val === 'PRIA' ||
+    val === 'M' ||
+    val === 'MALE' ||
+    val === 'COWOK'
+  ) {
+    return 'L';
+  }
+
+  // Cek penanda perempuan
+  if (
+    val === 'P' ||
+    val === 'PR' ||
+    val === 'F' ||
+    val.includes('PEREMPUAN') ||
+    val.includes('WANITA') ||
+    val.includes('FEMALE') ||
+    val.includes('CEWEK') ||
+    val.startsWith('PEREMP')
+  ) {
+    return 'P';
+  }
+
+  return 'L';
+}
+
+/**
  * Ekspor Seluruh Master Data ke Workbook Excel (.xlsx) dengan Sheet Terpisah
  */
 export function exportMasterToExcel(
@@ -748,9 +811,7 @@ function parseTeacherSheetRows(rows: Record<string, any>[]): MasterGuru[] {
     else statusKepegawaian = 'Honorer';
 
     // Jenis Kelamin
-    const rawJk = cleanStr(nr.jeniskelamin || nr.jk || nr.gender).toUpperCase();
-    const jenisKelamin: 'L' | 'P' =
-      rawJk.startsWith('P') || rawJk.includes('WANITA') || rawJk.includes('PEREMPUAN') ? 'P' : 'L';
+    const jenisKelamin: 'L' | 'P' = extractJenisKelamin(nr);
 
     // Tags
     const rawTags = cleanStr(nr.tagpenugasan || nr.tag || nr.tags);
@@ -802,9 +863,7 @@ function parseStudentSheetRows(rows: Record<string, any>[]): MasterSiswa[] {
     if (!kelas) kelas = 'Kelas 1A';
 
     // Jenis kelamin
-    const rawJk = cleanStr(nr.jeniskelamin || nr.jk || nr.gender).toUpperCase();
-    const jenisKelamin: 'L' | 'P' =
-      rawJk.startsWith('P') || rawJk.includes('WANITA') || rawJk.includes('PEREMPUAN') ? 'P' : 'L';
+    const jenisKelamin: 'L' | 'P' = extractJenisKelamin(nr);
 
     // Status
     const rawStatus = cleanStr(nr.status).toLowerCase();

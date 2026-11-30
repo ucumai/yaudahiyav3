@@ -36,6 +36,8 @@ interface AlkebItemRow {
   namaBarang: string;
   volume: number;
   satuan: string;
+  faktorKonversi?: number;
+  satuanDistribusi?: string;
   hargaSatuan: number;
   total: number;
   lokasiPenempatan: string;
@@ -77,6 +79,8 @@ export const AlkebLpjView: React.FC<AlkebLpjViewProps> = ({
           namaBarang: b.namaBarang,
           volume: b.totalVolume,
           satuan: b.satuan,
+          faktorKonversi: b.faktorKonversi,
+          satuanDistribusi: b.satuanDistribusi,
           hargaSatuan: b.hargaSatuan,
           total: b.totalVolume * b.hargaSatuan,
           lokasiPenempatan: 'Ruang Kelas, Toilet Siswa/Guru & Halaman Sekolah'
@@ -305,7 +309,12 @@ export const AlkebLpjView: React.FC<AlkebLpjViewProps> = ({
                   <span className="font-semibold text-slate-900">{item.namaBarang}</span>
                 </td>
                 <td className="border border-slate-300 p-1.5 text-center font-mono">
-                  {item.volume} {item.satuan}
+                  <div>{item.volume} {item.satuan}</div>
+                  {item.faktorKonversi && item.faktorKonversi > 1 && (
+                    <div className="text-[9px] text-slate-500">
+                      ({item.volume * item.faktorKonversi} {item.satuanDistribusi || item.satuan})
+                    </div>
+                  )}
                 </td>
                 <td className="border border-slate-300 p-1.5 text-right font-mono">
                   {formatRupiah(item.hargaSatuan)}

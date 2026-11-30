@@ -267,6 +267,13 @@ export const DokumenTripartitGuru: React.FC<DokumenTripartitGuruProps> = ({
           <div className="header-block">
             {renderKopSekolah()}
 
+            {/* Title */}
+            <div className="text-center my-3">
+              <h3 className="text-xs sm:text-sm print:text-[11pt] font-bold uppercase tracking-wider text-black underline">
+                LEMBAR PERMOHONAN BARANG
+              </h3>
+            </div>
+
             {/* Form Header */}
             <div className="space-y-1 my-3 text-[11px] print:text-[10pt] max-w-xl">
               <div className="grid grid-cols-12 gap-1">

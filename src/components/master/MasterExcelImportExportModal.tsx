@@ -529,6 +529,7 @@ export const MasterExcelImportExportModal: React.FC<MasterExcelImportExportModal
                               <tr className="border-b border-slate-200 text-slate-500 font-semibold">
                                 <th className="p-1.5">No</th>
                                 <th className="p-1.5">Nama Guru</th>
+                                <th className="p-1.5 text-center">JK</th>
                                 <th className="p-1.5">NIP</th>
                                 <th className="p-1.5">Jabatan</th>
                                 <th className="p-1.5">Status</th>
@@ -539,6 +540,11 @@ export const MasterExcelImportExportModal: React.FC<MasterExcelImportExportModal
                                 <tr key={i} className="hover:bg-slate-50">
                                   <td className="p-1.5 text-slate-400 font-mono">{i + 1}</td>
                                   <td className="p-1.5 font-bold text-slate-800">{t.nama}</td>
+                                  <td className="p-1.5 text-center">
+                                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${t.jenisKelamin === 'P' ? 'bg-pink-50 text-pink-600' : 'bg-blue-50 text-blue-600'}`}>
+                                      {t.jenisKelamin}
+                                    </span>
+                                  </td>
                                   <td className="p-1.5 font-mono text-slate-600">{t.nip || '-'}</td>
                                   <td className="p-1.5 text-slate-600">{t.jabatan}</td>
                                   <td className="p-1.5">
@@ -559,6 +565,7 @@ export const MasterExcelImportExportModal: React.FC<MasterExcelImportExportModal
                                 <th className="p-1.5">No</th>
                                 <th className="p-1.5">NISN</th>
                                 <th className="p-1.5">Nama Siswa</th>
+                                <th className="p-1.5 text-center">JK</th>
                                 <th className="p-1.5">Kelas</th>
                                 <th className="p-1.5">PIP</th>
                               </tr>
@@ -569,6 +576,11 @@ export const MasterExcelImportExportModal: React.FC<MasterExcelImportExportModal
                                   <td className="p-1.5 text-slate-400 font-mono">{i + 1}</td>
                                   <td className="p-1.5 font-mono text-slate-600">{s.nisn}</td>
                                   <td className="p-1.5 font-bold text-slate-800">{s.nama}</td>
+                                  <td className="p-1.5 text-center">
+                                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${s.jenisKelamin === 'P' ? 'bg-pink-50 text-pink-600' : 'bg-blue-50 text-blue-600'}`}>
+                                      {s.jenisKelamin}
+                                    </span>
+                                  </td>
                                   <td className="p-1.5 text-slate-600">{s.kelas}</td>
                                   <td className="p-1.5">
                                     <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${s.penerimaPIP ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>

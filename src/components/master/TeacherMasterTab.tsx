@@ -140,8 +140,27 @@ export const TeacherMasterTab: React.FC<TeacherMasterTabProps> = ({
     }
   };
 
-  const handleSetAsKepalaSekolah = (t: MasterGuru) => {
+  const isRoleMatched = (roleName: string | undefined, teacherName: string | undefined) => {
+    const r = (roleName || '').trim().toLowerCase();
+    const t = (teacherName || '').trim().toLowerCase();
+    if (!r || !t) return false;
+    if (r === t) return true;
+    const rBase = r.split(',')[0].trim();
+    const tBase = t.split(',')[0].trim();
+    return Boolean(rBase && tBase && rBase === tBase);
+  };
+
+  const handleSetAsKepalaSekolah = (t: MasterGuru, currentlyActive?: boolean) => {
     if (readOnly) return;
+    if (currentlyActive) {
+      onUpdateMetadata({
+        ...metadata,
+        kepalaSekolah: '',
+        nipKepalaSekolah: ''
+      });
+      showToast(`Peran Kepala Sekolah untuk ${t.nama} dilepas.`);
+      return;
+    }
     onUpdateMetadata({
       ...metadata,
       kepalaSekolah: t.nama,
@@ -150,11 +169,22 @@ export const TeacherMasterTab: React.FC<TeacherMasterTabProps> = ({
     showToast(`${t.nama} ditetapkan sebagai Kepala Sekolah (KPA/PPK) di Profil & Kwitansi.`);
   };
 
-  const handleSetAsBendahara = (t: MasterGuru) => {
+  const handleSetAsBendahara = (t: MasterGuru, currentlyActive?: boolean) => {
     if (readOnly) return;
+    if (currentlyActive) {
+      onUpdateMetadata({
+        ...metadata,
+        bendahara: '',
+        namaBendahara: '',
+        nipBendahara: ''
+      });
+      showToast(`Peran Bendahara BOSP untuk ${t.nama} dilepas.`);
+      return;
+    }
     onUpdateMetadata({
       ...metadata,
       bendahara: t.nama,
+      namaBendahara: t.nama,
       nipBendahara: t.nip !== '-' ? t.nip : ''
     });
     showToast(`${t.nama} ditetapkan sebagai Bendahara BOSP di Profil & Kwitansi.`);
@@ -362,8 +392,8 @@ export const TeacherMasterTab: React.FC<TeacherMasterTabProps> = ({
             <tbody className="divide-y divide-slate-100">
               {filteredTeachers.length > 0 ? (
                 filteredTeachers.map((t, idx) => {
-                  const isCurrentKepsek = metadata.kepalaSekolah.toLowerCase().includes(t.nama.toLowerCase().split(',')[0]);
-                  const isCurrentBendahara = metadata.bendahara.toLowerCase().includes(t.nama.toLowerCase().split(',')[0]);
+                  const isCurrentKepsek = isRoleMatched(metadata.kepalaSekolah, t.nama);
+                  const isCurrentBendahara = isRoleMatched(metadata.bendahara || metadata.namaBendahara, t.nama);
 
                   return (
                     <tr key={t.id} className="hover:bg-slate-50/70 transition-colors">
@@ -400,39 +430,71 @@ export const TeacherMasterTab: React.FC<TeacherMasterTabProps> = ({
                         </span>
                       </td>
 
-                      {/* Quick Assign Buttons for Kwitansi */}
+                      {/* Quick Assign / Uncheck Buttons for Kwitansi */}
                       <td className="py-3 px-4 text-center space-y-1">
-                        {isCurrentKepsek ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                            <ShieldCheck className="w-3 h-3 text-emerald-600" />
-                            Kepala Sekolah Aktif
+                        <button
+                          type="button"
+                          onClick={() => handleSetAsKepalaSekolah(t, isCurrentKepsek)}
+                          disabled={readOnly}
+                          className={`w-full inline-flex items-center justify-between gap-1.5 px-2 py-1 rounded-md text-[10px] font-semibold border transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                            isCurrentKepsek
+                              ? 'bg-emerald-100 hover:bg-emerald-200/80 text-emerald-800 border-emerald-300 font-bold'
+                              : 'bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 text-slate-600 border-slate-200'
+                          }`}
+                          title={
+                            isCurrentKepsek
+                              ? 'Klik untuk membatalkan / uncheck peran Kepala Sekolah'
+                              : 'Tetapkan sebagai penandatangan Kepala Sekolah di Kwitansi & Laporan'
+                          }
+                        >
+                          <span className="inline-flex items-center gap-1.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={isCurrentKepsek}
+                              readOnly
+                              tabIndex={-1}
+                              className="w-3 h-3 rounded border-emerald-400 text-emerald-600 pointer-events-none shrink-0"
+                            />
+                            <span className="truncate">
+                              {isCurrentKepsek ? 'Kepala Sekolah Aktif' : 'Set Kepala Sekolah'}
+                            </span>
                           </span>
-                        ) : (
-                          <button
-                            onClick={() => handleSetAsKepalaSekolah(t)}
-                            disabled={readOnly}
-                            className="block w-full text-center px-2 py-1 bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 text-slate-600 text-[10px] font-semibold rounded border border-slate-200 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                            title="Tetapkan sebagai penandatangan Kepala Sekolah di Kwitansi & Laporan"
-                          >
-                            Set Kepala Sekolah
-                          </button>
-                        )}
+                          {isCurrentKepsek && !readOnly && (
+                            <X className="w-3 h-3 text-emerald-700 hover:text-rose-600 shrink-0" />
+                          )}
+                        </button>
 
-                        {isCurrentBendahara ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-300">
-                            <UserCheck className="w-3 h-3 text-indigo-600" />
-                            Bendahara BOSP Aktif
+                        <button
+                          type="button"
+                          onClick={() => handleSetAsBendahara(t, isCurrentBendahara)}
+                          disabled={readOnly}
+                          className={`w-full inline-flex items-center justify-between gap-1.5 px-2 py-1 rounded-md text-[10px] font-semibold border transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                            isCurrentBendahara
+                              ? 'bg-indigo-100 hover:bg-indigo-200/80 text-indigo-800 border-indigo-300 font-bold'
+                              : 'bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-600 border-slate-200'
+                          }`}
+                          title={
+                            isCurrentBendahara
+                              ? 'Klik untuk membatalkan / uncheck peran Bendahara BOSP'
+                              : 'Tetapkan sebagai penandatangan Bendahara di Kwitansi & Laporan'
+                          }
+                        >
+                          <span className="inline-flex items-center gap-1.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={isCurrentBendahara}
+                              readOnly
+                              tabIndex={-1}
+                              className="w-3 h-3 rounded border-indigo-400 text-indigo-600 pointer-events-none shrink-0"
+                            />
+                            <span className="truncate">
+                              {isCurrentBendahara ? 'Bendahara BOSP Aktif' : 'Set Bendahara BOSP'}
+                            </span>
                           </span>
-                        ) : (
-                          <button
-                            onClick={() => handleSetAsBendahara(t)}
-                            disabled={readOnly}
-                            className="block w-full text-center px-2 py-1 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-600 text-[10px] font-semibold rounded border border-slate-200 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                            title="Tetapkan sebagai penandatangan Bendahara di Kwitansi & Laporan"
-                          >
-                            Set Bendahara BOSP
-                          </button>
-                        )}
+                          {isCurrentBendahara && !readOnly && (
+                            <X className="w-3 h-3 text-indigo-700 hover:text-rose-600 shrink-0" />
+                          )}
+                        </button>
                       </td>
 
                       <td className="py-3 px-3 text-right">

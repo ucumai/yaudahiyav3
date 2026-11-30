@@ -156,10 +156,18 @@ export const OpnamePersediaanView: React.FC<OpnamePersediaanViewProps> = ({
     return barangList;
   }, [barangList, filterKategori]);
 
-  // Ambil daftar personel unik yang menerima barang (bukan kepala sekolah murni)
+  // Ambil daftar personel unik yang menerima barang (bukan kepala sekolah murni, kecuali jika menerima alokasi)
   const basePenerimaList = useMemo(() => {
-    return teachers.filter((t) => !t.jabatan.toLowerCase().includes('kepala sekolah'));
-  }, [teachers]);
+    return teachers.filter((t) => {
+      const isKepsek = (t.jabatan || '').toLowerCase().includes('kepala sekolah');
+      if (!isKepsek) return true;
+      return barangList.some((item) =>
+        item.alokasi.some(
+          (a) => (a.personId === t.id || a.personName === t.nama) && a.qty > 0 && a.status !== 'Tidak Disetujui'
+        )
+      );
+    });
+  }, [teachers, barangList]);
 
   // Kolom penerima: opsi ringkas (hanya penerima aktif) vs lengkap (semua penerima)
   const effectivePenerimaList = useMemo(() => {
@@ -169,7 +177,7 @@ export const OpnamePersediaanView: React.FC<OpnamePersediaanViewProps> = ({
     const activeRecipients = basePenerimaList.filter((p) => {
       return filteredBarangList.some((item) => {
         const alloc = item.alokasi.find((a) => a.personId === p.id || a.personName === p.nama);
-        return alloc && alloc.qty > 0;
+        return alloc && alloc.qty > 0 && alloc.status !== 'Tidak Disetujui';
       });
     });
     return activeRecipients.length > 0 ? activeRecipients : basePenerimaList;
@@ -192,13 +200,15 @@ export const OpnamePersediaanView: React.FC<OpnamePersediaanViewProps> = ({
     header += ',Total Pemakaian,Sisa Akhir Stok\n';
 
     const rows = filteredBarangList.map((item, idx) => {
-      const totalMasuk = item.totalVolume;
-      const sisaLalu = item.sisaLalu || 0;
+      const faktor = item.faktorKonversi && item.faktorKonversi > 0 ? item.faktorKonversi : 1;
+      const unitDistribusi = item.satuanDistribusi || item.satuan || 'buah';
+      const totalMasuk = item.totalVolume * faktor;
+      const sisaLalu = (item.sisaLalu || 0) * faktor;
       let totalKeluar = 0;
-      
+
       const alokasiCols = effectivePenerimaList.map((p) => {
         const alloc = item.alokasi.find((a) => a.personId === p.id || a.personName === p.nama);
-        const qty = alloc ? alloc.qty : 0;
+        const qty = alloc && alloc.status !== 'Tidak Disetujui' ? alloc.qty : 0;
         totalKeluar += qty;
         return qty;
       });
@@ -206,7 +216,7 @@ export const OpnamePersediaanView: React.FC<OpnamePersediaanViewProps> = ({
       const sisaAkhir = (sisaLalu + totalMasuk) - totalKeluar;
       const kat = item.kategori || (isItemAtk(item) ? 'ATK' : 'ALKEB');
 
-      return `"${idx + 1}","${item.tanggalBelanja || '-'}","${item.kodeKegiatan || item.kodeRekening}","${item.namaBarang}","${kat}","${sisaLalu}","${totalMasuk}",${alokasiCols.join(',')},"${totalKeluar}","${sisaAkhir}"`;
+      return `"${idx + 1}","${item.tanggalBelanja || '-'}","${item.kodeKegiatan || item.kodeRekening}","${item.namaBarang} (${unitDistribusi})","${kat}","${sisaLalu}","${totalMasuk}",${alokasiCols.join(',')},"${totalKeluar}","${sisaAkhir}"`;
     }).join('\n');
 
     const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });
@@ -941,9 +951,31 @@ export const OpnamePersediaanView: React.FC<OpnamePersediaanViewProps> = ({
           <tbody>
             {filteredBarangList.length > 0 ? (
               filteredBarangList.map((item, idx) => {
-                const totalMasuk = item.totalVolume;
-                const sisaLalu = item.sisaLalu || 0;
+                const faktor = item.faktorKonversi && item.faktorKonversi > 0 ? item.faktorKonversi : 1;
+                const isConverted = faktor > 1;
+                const unitDistribusi = item.satuanDistribusi || item.satuan || 'buah';
+                const totalMasuk = item.totalVolume * faktor;
+                const sisaLalu = (item.sisaLalu || 0) * faktor;
                 let totalKeluar = 0;
+
+                const recipientCells = effectivePenerimaList.map((p) => {
+                  const alloc = item.alokasi.find((a) => a.personId === p.id || a.personName === p.nama);
+                  const qty = alloc && alloc.status !== 'Tidak Disetujui' ? alloc.qty : 0;
+                  totalKeluar += qty;
+
+                  return (
+                    <td
+                      key={p.id}
+                      className={`border border-slate-900 ${densityStyles.cellPadding} text-center font-mono ${
+                        qty > 0 ? 'font-bold text-slate-900 bg-blue-50/30' : 'text-slate-300'
+                      }`}
+                    >
+                      {qty > 0 ? qty : '-'}
+                    </td>
+                  );
+                });
+
+                const sisaAkhir = (sisaLalu + totalMasuk) - totalKeluar;
 
                 return (
                   <tr key={item.id} className="hover:bg-slate-50 print:hover:bg-transparent">
@@ -958,7 +990,12 @@ export const OpnamePersediaanView: React.FC<OpnamePersediaanViewProps> = ({
                     </td>
                     <td className={`border border-slate-900 ${densityStyles.cellPadding} font-medium text-slate-900`}>
                       {item.namaBarang}
-                      <span className="text-[85%] text-slate-500 ml-1">({item.satuan})</span>
+                      <span className="text-[85%] text-slate-500 ml-1">({unitDistribusi})</span>
+                      {isConverted && (
+                        <div className="text-[78%] text-slate-500 font-normal leading-tight mt-0.5">
+                          Beli: {item.totalVolume} {item.satuan} (1 {item.satuan} = {faktor} {unitDistribusi})
+                        </div>
+                      )}
                     </td>
                     <td className={`border border-slate-900 ${densityStyles.cellPadding} text-center font-mono text-slate-600`}>
                       {sisaLalu}
@@ -968,22 +1005,7 @@ export const OpnamePersediaanView: React.FC<OpnamePersediaanViewProps> = ({
                     </td>
 
                     {/* Alokasi per Guru / Personel */}
-                    {effectivePenerimaList.map((p) => {
-                      const alloc = item.alokasi.find((a) => a.personId === p.id || a.personName === p.nama);
-                      const qty = alloc ? alloc.qty : 0;
-                      totalKeluar += qty;
-
-                      return (
-                        <td
-                          key={p.id}
-                          className={`border border-slate-900 ${densityStyles.cellPadding} text-center font-mono ${
-                            qty > 0 ? 'font-bold text-slate-900 bg-blue-50/30' : 'text-slate-300'
-                          }`}
-                        >
-                          {qty > 0 ? qty : '-'}
-                        </td>
-                      );
-                    })}
+                    {recipientCells}
 
                     {/* Total Keluar */}
                     <td className={`border border-slate-900 ${densityStyles.cellPadding} text-center font-mono font-bold text-amber-900 bg-amber-50/40`}>
@@ -991,8 +1013,14 @@ export const OpnamePersediaanView: React.FC<OpnamePersediaanViewProps> = ({
                     </td>
 
                     {/* Sisa Akhir */}
-                    <td className={`border border-slate-900 ${densityStyles.cellPadding} text-center font-mono font-bold text-emerald-900 bg-emerald-50/40`}>
-                      {(sisaLalu + totalMasuk) - totalKeluar}
+                    <td
+                      className={`border border-slate-900 ${densityStyles.cellPadding} text-center font-mono font-bold ${
+                        sisaAkhir < 0
+                          ? 'text-rose-700 bg-rose-50/60'
+                          : 'text-emerald-900 bg-emerald-50/40'
+                      }`}
+                    >
+                      {sisaAkhir}
                     </td>
                   </tr>
                 );
