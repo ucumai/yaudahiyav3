@@ -11,6 +11,7 @@ import { formatRupiah } from '../SummaryCards';
 import { getCoachesFromEskul } from '../master/EskulMasterTab';
 import { OfficialSignatures } from '../common/OfficialDocLayout';
 import { generateWeeklyMateriForAnyEskul } from '../../utils/pramukaProtaIntegration';
+import { resolvePejabatForMonth } from '../../utils/pejabatHelper';
 import {
   Printer,
   Sparkles,
@@ -840,8 +841,10 @@ export const EskulProtaView: React.FC<EskulProtaViewProps> = ({
                 {isPramuka ? 'Ketua Mabigus / Kepala Sekolah' : 'Kepala Sekolah'},
               </p>
               <div className="h-24"></div>
-              <p className="font-bold underline text-slate-900">{metadata.kepalaSekolah || 'MAHBUBILLAH, S.Pd'}</p>
-              <p>NIP. {metadata.nipKepalaSekolah || '196710151988031006'}</p>
+              <p className="font-bold underline text-slate-900">
+                {resolvePejabatForMonth(metadata, protaData.tanggalPengesahan).kepalaSekolah || 'MAHBUBILLAH, S.Pd'}
+              </p>
+              <p>NIP. {resolvePejabatForMonth(metadata, protaData.tanggalPengesahan).nipKepalaSekolah || '196710151988031006'}</p>
             </div>
 
             <div className="text-right">
@@ -851,7 +854,7 @@ export const EskulProtaView: React.FC<EskulProtaViewProps> = ({
               </p>
               <div className="h-24"></div>
               <p className="font-bold underline text-slate-900">
-                {eskul.namaPembina || metadata.namaBendahara || 'Pembina Eskul'}
+                {eskul.namaPembina || resolvePejabatForMonth(metadata, protaData.tanggalPengesahan).bendahara || 'Pembina Eskul'}
               </p>
               <p>NIP. {eskul.nipPembina || '-'}</p>
             </div>
@@ -957,13 +960,13 @@ export const EskulProtaView: React.FC<EskulProtaViewProps> = ({
                   <tr>
                     <td className="border border-black p-2 text-center">1</td>
                     <td className="border border-black p-2 font-bold">Penanggung Jawab</td>
-                    <td className="border border-black p-2">{metadata.kepalaSekolah || 'Kepala Sekolah'}</td>
+                    <td className="border border-black p-2">{resolvePejabatForMonth(metadata, protaData.tanggalPengesahan).kepalaSekolah || 'Kepala Sekolah'}</td>
                     <td className="border border-black p-2">Kepala Satuan Pendidikan / Kamabigus</td>
                   </tr>
                   <tr>
                     <td className="border border-black p-2 text-center">2</td>
                     <td className="border border-black p-2 font-bold">Guru Pembina</td>
-                    <td className="border border-black p-2">{eskul.namaPembina || metadata.namaBendahara}</td>
+                    <td className="border border-black p-2">{eskul.namaPembina || resolvePejabatForMonth(metadata, protaData.tanggalPengesahan).bendahara}</td>
                     <td className="border border-black p-2">Koordinator Kegiatan &amp; Administrasi</td>
                   </tr>
                   {coaches.map((c, idx) => (
@@ -1185,12 +1188,12 @@ export const EskulProtaView: React.FC<EskulProtaViewProps> = ({
             tanggalSurat={protaData.tanggalPengesahan}
             leftPerson={{
               label: isPramuka ? 'Ketua Mabigus / Kepala Sekolah' : 'Kepala Sekolah',
-              nama: metadata.kepalaSekolah || 'MAHBUBILLAH, S.Pd',
-              nip: metadata.nipKepalaSekolah || '196710151988031006',
+              nama: resolvePejabatForMonth(metadata, protaData.tanggalPengesahan).kepalaSekolah || 'MAHBUBILLAH, S.Pd',
+              nip: resolvePejabatForMonth(metadata, protaData.tanggalPengesahan).nipKepalaSekolah || '196710151988031006',
             }}
             rightPerson={{
               label: isPramuka ? `Pembina ${golonganPramuka}` : 'Guru Pembina Ekstrakurikuler',
-              nama: eskul.namaPembina || metadata.namaBendahara || 'Pembina Eskul',
+              nama: eskul.namaPembina || resolvePejabatForMonth(metadata, protaData.tanggalPengesahan).bendahara || 'Pembina Eskul',
               nip: eskul.nipPembina || '-',
             }}
           />

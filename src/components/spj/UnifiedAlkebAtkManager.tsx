@@ -38,6 +38,7 @@ import { formatRupiah } from '../SummaryCards';
 import { parseTanggalBAST, formatNomorSuratKedinasan } from '../../utils/logistikUtils';
 import { detectDefaultKlasifikasiSPJ } from '../../utils/klasifikasiSpjHelper';
 import { detectDefaultKonversi, isKemasanGrosir } from '../../utils/konversiSatuanHelper';
+import { resolvePejabatForMonth, getKepalaSekolahPeriods, getBendaharaPeriods } from '../../utils/pejabatHelper';
 import { MonthlyArchiveCards } from '../MonthlyArchiveCards';
 import { TwelveMonthGrid } from '../TwelveMonthGrid';
 import {
@@ -280,19 +281,32 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
       category: 'bendahara' | 'guru' | 'kepsek';
     }> = [];
     const addedNames = new Set<string>();
+    const activePejabat = resolvePejabatForMonth(metadata, config.tglBA || config.tglVerif, currentMonthIndex);
 
-    // 1. Bendahara Sekolah (dari SchoolMetadata)
-    if (metadata.bendahara && metadata.bendahara.trim()) {
-      const cleanName = metadata.bendahara.trim();
+    // 1. Bendahara Sekolah aktif bulan ini + semua periode Bendahara
+    if (activePejabat.bendahara) {
       list.push({
         id: 'meta-bendahara',
-        nama: cleanName,
-        nip: (metadata.nipBendahara || '-').trim(),
+        nama: activePejabat.bendahara,
+        nip: activePejabat.nipBendahara || '-',
         jabatan: 'Bendahara Sekolah / BOSP',
         category: 'bendahara'
       });
-      addedNames.add(cleanName.toLowerCase());
+      addedNames.add(activePejabat.bendahara.toLowerCase());
     }
+    getBendaharaPeriods(metadata).forEach((bd, idx) => {
+      const cleanName = bd.nama.trim();
+      if (cleanName && !addedNames.has(cleanName.toLowerCase())) {
+        list.push({
+          id: `meta-bendahara-${idx}`,
+          nama: cleanName,
+          nip: (bd.nip || '-').trim(),
+          jabatan: 'Bendahara Sekolah / BOSP',
+          category: 'bendahara'
+        });
+        addedNames.add(cleanName.toLowerCase());
+      }
+    });
 
     // 2. Seluruh Guru & Staf dari Database Master Guru (personnelList)
     personnelList.forEach((g) => {
@@ -309,22 +323,33 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
       }
     });
 
-    // 3. Kepala Sekolah (dari SchoolMetadata)
-    if (metadata.kepalaSekolah && metadata.kepalaSekolah.trim()) {
-      const cleanName = metadata.kepalaSekolah.trim();
-      if (!addedNames.has(cleanName.toLowerCase())) {
+    // 3. Kepala Sekolah aktif bulan ini + semua periode Kepala Sekolah
+    if (activePejabat.kepalaSekolah && !addedNames.has(activePejabat.kepalaSekolah.toLowerCase())) {
+      list.push({
+        id: 'meta-kepsek',
+        nama: activePejabat.kepalaSekolah,
+        nip: activePejabat.nipKepalaSekolah || '-',
+        jabatan: 'Kepala Satuan Pendidikan',
+        category: 'kepsek'
+      });
+      addedNames.add(activePejabat.kepalaSekolah.toLowerCase());
+    }
+    getKepalaSekolahPeriods(metadata).forEach((ks, idx) => {
+      const cleanName = ks.nama.trim();
+      if (cleanName && !addedNames.has(cleanName.toLowerCase())) {
         list.push({
-          id: 'meta-kepsek',
+          id: `meta-kepsek-${idx}`,
           nama: cleanName,
-          nip: (metadata.nipKepalaSekolah || '-').trim(),
+          nip: (ks.nip || '-').trim(),
           jabatan: 'Kepala Satuan Pendidikan',
           category: 'kepsek'
         });
+        addedNames.add(cleanName.toLowerCase());
       }
-    }
+    });
 
     return list;
-  }, [metadata.bendahara, metadata.nipBendahara, metadata.kepalaSekolah, metadata.nipKepalaSekolah, personnelList]);
+  }, [metadata, config.tglBA, config.tglVerif, currentMonthIndex, personnelList]);
 
   // 3. Ekstraksi Otomatis Barang dari BKU & RKAS dengan Deteksi Target Tag
   const extractedFromBku: LogistikBarang[] = useMemo(() => {
@@ -2200,6 +2225,7 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
                     nipPengurusBarang={config.nipPengurusBarang}
                     kotaKecamatan={config.kotaKecamatan}
                     printSettings={printSettings}
+                    activeMonthIndex={currentMonthIndex}
                   />
                 </div>
               ))}
@@ -2219,6 +2245,7 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
                   nipPengurusBarang={config.nipPengurusBarang}
                   kotaKecamatan={config.kotaKecamatan}
                   printSettings={printSettings}
+                  activeMonthIndex={currentMonthIndex}
                 />
               </div>
             )
@@ -2238,6 +2265,7 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
           tanggalCetak={config.tglVerif}
           namaPengurusBarang={config.namaPengurusBarang}
           nipPengurusBarang={config.nipPengurusBarang}
+          activeMonthIndex={currentMonthIndex}
         />
       )}
 
@@ -2255,6 +2283,7 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
           monthlyArchives={monthlyArchives}
           activeMonthId={activeMonthId}
           onSelectMonth={onSelectMonth}
+          activeMonthIndex={currentMonthIndex}
         />
       )}
 
@@ -2272,6 +2301,7 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
           monthlyArchives={monthlyArchives}
           activeMonthId={activeMonthId}
           onSelectMonth={onSelectMonth}
+          activeMonthIndex={currentMonthIndex}
         />
       )}
 

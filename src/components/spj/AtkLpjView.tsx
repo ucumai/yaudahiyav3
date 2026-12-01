@@ -4,6 +4,7 @@ import { KopSuratResmi } from '../common/KopSuratResmi';
 import { PrintConfigToolbar } from '../common/PrintConfigToolbar';
 import { formatRupiah } from '../SummaryCards';
 import { MonthlyArchiveCards } from '../MonthlyArchiveCards';
+import { resolvePejabatForMonth } from '../../utils/pejabatHelper';
 import {
   FileText,
   Printer,
@@ -29,6 +30,7 @@ interface AtkLpjViewProps {
   monthlyArchives?: MonthlyArchive[];
   activeMonthId?: string | null;
   onSelectMonth?: (monthId: string) => void;
+  activeMonthIndex?: number;
 }
 
 interface AtkItemRow {
@@ -56,7 +58,8 @@ export const AtkLpjView: React.FC<AtkLpjViewProps> = ({
   onOpenBastDocs,
   monthlyArchives,
   activeMonthId,
-  onSelectMonth
+  onSelectMonth,
+  activeMonthIndex
 }) => {
   const [judulLaporan, setJudulLaporan] = useState('LAPORAN PERTANGGUNGJAWABAN (LPJ) BELANJA ALAT TULIS KANTOR (ATK)');
   const [namaKegiatan, setNamaKegiatan] = useState('Pengadaan Perlengkapan Administrasi & Kegiatan Pembelajaran Siswa');
@@ -70,6 +73,11 @@ export const AtkLpjView: React.FC<AtkLpjViewProps> = ({
       setTanggalLaporan(`28 ${metadata.bulanTahun}`);
     }
   }, [metadata.bulanTahun]);
+
+  const pejabat = useMemo(
+    () => resolvePejabatForMonth(metadata, tanggalLaporan, activeMonthIndex),
+    [metadata, tanggalLaporan, activeMonthIndex]
+  );
 
   // Filter items matching ATK (prefer synchronized barangList)
   const atkRows: AtkItemRow[] = useMemo(() => {
@@ -391,8 +399,8 @@ export const AtkLpjView: React.FC<AtkLpjViewProps> = ({
                 <p className="font-bold text-slate-900">Bendahara BOSP</p>
               </div>
               <div>
-                <p className="font-bold text-slate-900 underline">{metadata.bendahara}</p>
-                <p className="text-[10px] text-slate-600 font-mono">NIP. {metadata.nipBendahara}</p>
+                <p className="font-bold text-slate-900 underline">{pejabat.bendahara}</p>
+                <p className="text-[10px] text-slate-600 font-mono">NIP. {pejabat.nipBendahara}</p>
               </div>
             </div>
 
@@ -402,8 +410,8 @@ export const AtkLpjView: React.FC<AtkLpjViewProps> = ({
                 <p className="font-bold text-slate-900">Kepala Satuan Pendidikan</p>
               </div>
               <div>
-                <p className="font-bold text-slate-900 underline">{metadata.kepalaSekolah}</p>
-                <p className="text-[10px] text-slate-600 font-mono">NIP. {metadata.nipKepalaSekolah}</p>
+                <p className="font-bold text-slate-900 underline">{pejabat.kepalaSekolah}</p>
+                <p className="text-[10px] text-slate-600 font-mono">NIP. {pejabat.nipKepalaSekolah}</p>
               </div>
             </div>
           </div>

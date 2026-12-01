@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { TransaksiBKU, SchoolMetadata } from '../../types';
 import { KopSuratResmi } from '../common/KopSuratResmi';
 import { formatRupiah } from '../SummaryCards';
+import { resolvePejabatForMonth } from '../../utils/pejabatHelper';
 import {
   FileSpreadsheet,
   Printer,
@@ -17,11 +18,17 @@ import {
 interface RekapSpjViewProps {
   data: TransaksiBKU[];
   metadata: SchoolMetadata;
+  activeMonthIndex?: number;
 }
 
-export const RekapSpjView: React.FC<RekapSpjViewProps> = ({ data, metadata }) => {
+export const RekapSpjView: React.FC<RekapSpjViewProps> = ({ data, metadata, activeMonthIndex }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [tanggalLaporan, setTanggalLaporan] = useState('28 Februari 2026');
+
+  const pejabat = useMemo(
+    () => resolvePejabatForMonth(metadata, tanggalLaporan, activeMonthIndex),
+    [metadata, tanggalLaporan, activeMonthIndex]
+  );
 
   const pengeluaranList = useMemo(() => {
     return data.filter((d) => d.tipe_transaksi === 'Pengeluaran');
@@ -215,8 +222,8 @@ export const RekapSpjView: React.FC<RekapSpjViewProps> = ({ data, metadata }) =>
                 <p className="font-bold text-slate-900">Bendahara BOSP</p>
               </div>
               <div>
-                <p className="font-bold text-slate-900 underline">{metadata.bendahara}</p>
-                <p className="text-[10px] text-slate-600 font-mono">NIP. {metadata.nipBendahara}</p>
+                <p className="font-bold text-slate-900 underline">{pejabat.bendahara}</p>
+                <p className="text-[10px] text-slate-600 font-mono">NIP. {pejabat.nipBendahara}</p>
               </div>
             </div>
 
@@ -226,8 +233,8 @@ export const RekapSpjView: React.FC<RekapSpjViewProps> = ({ data, metadata }) =>
                 <p className="font-bold text-slate-900">Kepala Satuan Pendidikan</p>
               </div>
               <div>
-                <p className="font-bold text-slate-900 underline">{metadata.kepalaSekolah}</p>
-                <p className="text-[10px] text-slate-600 font-mono">NIP. {metadata.nipKepalaSekolah}</p>
+                <p className="font-bold text-slate-900 underline">{pejabat.kepalaSekolah}</p>
+                <p className="text-[10px] text-slate-600 font-mono">NIP. {pejabat.nipKepalaSekolah}</p>
               </div>
             </div>
           </div>

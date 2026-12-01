@@ -1,6 +1,14 @@
 import React, { useState } from 'react';
-import { SchoolMetadata } from '../../types';
+import { PejabatPeriode, SchoolMetadata } from '../../types';
 import { SchoolLogoUploader } from './SchoolLogoUploader';
+import {
+  MONTH_NAMES_ID,
+  MONTH_OPTIONS,
+  getKepalaSekolahPeriods,
+  getBendaharaPeriods,
+  syncPrimaryPejabatFields,
+  validatePejabatPeriods
+} from '../../utils/pejabatHelper';
 import {
   Building2,
   Save,
@@ -8,12 +16,12 @@ import {
   MapPin,
   UserCheck,
   CreditCard,
-  Phone,
-  Mail,
   RotateCcw,
-  Sparkles,
-  Info,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Plus,
+  Trash2,
+  CalendarRange,
+  AlertTriangle
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 
@@ -31,23 +39,102 @@ export const SchoolMasterTab: React.FC<SchoolMasterTabProps> = ({
   onOpenExcelModal
 }) => {
   const { readOnly } = useSchool();
-  const [formData, setFormData] = useState<SchoolMetadata>(metadata);
+  const [formData, setFormData] = useState<SchoolMetadata>(() => syncPrimaryPejabatFields(metadata));
   const [isSaved, setIsSaved] = useState(false);
 
   // Sync state if external metadata changes
   React.useEffect(() => {
-    setFormData(metadata);
+    setFormData(syncPrimaryPejabatFields(metadata));
   }, [metadata]);
+
+  const ksPeriods = React.useMemo(() => getKepalaSekolahPeriods(formData), [formData]);
+  const bdPeriods = React.useMemo(() => getBendaharaPeriods(formData), [formData]);
+  const ksValidation = React.useMemo(() => validatePejabatPeriods(ksPeriods), [ksPeriods]);
+  const bdValidation = React.useMemo(() => validatePejabatPeriods(bdPeriods), [bdPeriods]);
 
   const handleChange = (field: keyof SchoolMetadata, value: any) => {
     if (readOnly) return;
     setFormData((prev) => ({ ...prev, [field]: value }));
   };
 
+  const updatePejabatRoleList = (
+    role: 'kepalaSekolahList' | 'bendaharaList',
+    updater: (prevList: PejabatPeriode[]) => PejabatPeriode[]
+  ) => {
+    if (readOnly) return;
+    setFormData((prev) => {
+      const currentList =
+        role === 'kepalaSekolahList' ? getKepalaSekolahPeriods(prev) : getBendaharaPeriods(prev);
+      const nextList = updater(currentList);
+      return syncPrimaryPejabatFields({
+        ...prev,
+        [role]: nextList
+      });
+    });
+  };
+
+  const handleUpdatePeriodItem = (
+    role: 'kepalaSekolahList' | 'bendaharaList',
+    index: number,
+    patch: Partial<PejabatPeriode>
+  ) => {
+    updatePejabatRoleList(role, (list) =>
+      list.map((item, idx) => {
+        if (idx !== index) return item;
+        const merged = { ...item, ...patch };
+        if (merged.bulanAkhir < merged.bulanMulai) {
+          if (patch.bulanMulai !== undefined) {
+            merged.bulanAkhir = merged.bulanMulai;
+          } else {
+            merged.bulanMulai = merged.bulanAkhir;
+          }
+        }
+        return merged;
+      })
+    );
+  };
+
+  const handleAddPeriod = (role: 'kepalaSekolahList' | 'bendaharaList') => {
+    updatePejabatRoleList(role, (list) => {
+      const nextList = list.map((item) => ({ ...item }));
+      const last = nextList[nextList.length - 1];
+      let nextStart = 1;
+      if (last) {
+        // Jika entri terakhir masih mencakup sampai Desember padahal baru ingin menambah pergantian,
+        // rapikan bulan akhir entri sebelumnya ke Juni (atau pertengahan sisa) jika masih Jan-Des, atau lanjut dari bulanAkhir + 1
+        if (last.bulanAkhir >= 12 && last.bulanMulai < 12) {
+          const suggestedSplit = Math.min(11, Math.max(last.bulanMulai, last.bulanMulai === 1 ? 6 : last.bulanMulai));
+          last.bulanAkhir = suggestedSplit;
+          nextStart = suggestedSplit + 1;
+        } else {
+          nextStart = Math.min(12, last.bulanAkhir + 1);
+        }
+      }
+      const prefix = role === 'kepalaSekolahList' ? 'ks' : 'bd';
+      nextList.push({
+        id: `${prefix}-${Date.now()}-${nextList.length + 1}`,
+        nama: '',
+        nip: '',
+        bulanMulai: nextStart,
+        bulanAkhir: 12
+      });
+      return nextList;
+    });
+  };
+
+  const handleRemovePeriod = (role: 'kepalaSekolahList' | 'bendaharaList', index: number) => {
+    updatePejabatRoleList(role, (list) => {
+      if (list.length <= 1) return list;
+      return list.filter((_, idx) => idx !== index);
+    });
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (readOnly) return;
-    onUpdateMetadata(formData);
+    const synced = syncPrimaryPejabatFields(formData);
+    setFormData(synced);
+    onUpdateMetadata(synced);
     setIsSaved(true);
     setTimeout(() => setIsSaved(false), 3000);
   };
@@ -203,71 +290,288 @@ export const SchoolMasterTab: React.FC<SchoolMasterTabProps> = ({
           </div>
         </div>
 
-        {/* Card 2: Pejabat Penandatangan Resmi */}
+        {/* Card 2: Pejabat Penandatangan Resmi (Multi-Periode per Tahun Anggaran) */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
-          <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
-            <UserCheck className="w-4 h-4 text-emerald-600" />
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800">
-              Pejabat Pengelola Dana BOSP (TTD Kwitansi)
-            </h4>
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+            <div className="flex items-center gap-2">
+              <UserCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+              <div>
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                  Pejabat Pengelola Dana BOSP (TTD Kwitansi &amp; SPJ)
+                </h4>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Atur periode bulan tugas apabila terjadi pergantian Kepala Sekolah atau Bendahara di tengah tahun.
+                </p>
+              </div>
+            </div>
           </div>
 
-          <div className="space-y-3 text-xs">
-            {/* Kepala Sekolah */}
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
-              <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wider block">
-                1. Kepala Satuan Pendidikan (KPA / PPK)
-              </span>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Nama Lengkap & Gelar</label>
-                <input
-                  type="text"
-                  value={formData.kepalaSekolah}
-                  onChange={(e) => handleChange('kepalaSekolah', e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                  placeholder="Nama Kepala Sekolah beserta gelar"
-                  required
-                />
+          <div className="space-y-4 text-xs">
+            {/* 1. Kepala Sekolah Multi-Periode */}
+            <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wider">
+                  1. Kepala Satuan Pendidikan (KPA / PPK)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleAddPeriod('kepalaSekolahList')}
+                  disabled={readOnly}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Tambah Kepala Sekolah
+                </button>
               </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">NIP Kepala Sekolah</label>
-                <input
-                  type="text"
-                  value={formData.nipKepalaSekolah}
-                  onChange={(e) => handleChange('nipKepalaSekolah', e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg font-mono text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                  placeholder="19xxxxxxxxxxxxxx"
-                  required
-                />
+
+              {(ksValidation.overlappingMonths.length > 0 || ksValidation.uncoveredMonths.length > 0) && (
+                <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-900 flex items-start gap-2">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    {ksValidation.overlappingMonths.length > 0 && (
+                      <p>
+                        <strong>Rentang tumpang tindih</strong> pada bulan:{' '}
+                        {ksValidation.overlappingMonths.map((m) => MONTH_NAMES_ID[m - 1]).join(', ')}.
+                      </p>
+                    )}
+                    {ksValidation.uncoveredMonths.length > 0 && (
+                      <p>
+                        <strong>Belum ada Kepala Sekolah</strong> untuk bulan:{' '}
+                        {ksValidation.uncoveredMonths.map((m) => MONTH_NAMES_ID[m - 1]).join(', ')}.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-2.5">
+                {ksPeriods.map((item, idx) => (
+                  <div
+                    key={item.id}
+                    className="p-3 bg-white rounded-xl border border-slate-200 space-y-2.5 shadow-2xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
+                        <CalendarRange className="w-3.5 h-3.5 text-emerald-600" />
+                        Periode #{idx + 1} ({MONTH_NAMES_ID[item.bulanMulai - 1]} – {MONTH_NAMES_ID[item.bulanAkhir - 1]})
+                      </span>
+                      {ksPeriods.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemovePeriod('kepalaSekolahList', idx)}
+                          disabled={readOnly}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold text-rose-600 hover:bg-rose-50 rounded-md border border-rose-200 transition-colors cursor-pointer disabled:opacity-50"
+                          title="Hapus periode Kepala Sekolah ini"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          Hapus
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">Nama Lengkap &amp; Gelar</label>
+                        <input
+                          type="text"
+                          value={item.nama}
+                          onChange={(e) =>
+                            handleUpdatePeriodItem('kepalaSekolahList', idx, { nama: e.target.value })
+                          }
+                          className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-semibold text-slate-900 focus:bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                          placeholder="Nama Kepala Sekolah beserta gelar"
+                          required={idx === 0}
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">NIP Kepala Sekolah</label>
+                        <input
+                          type="text"
+                          value={item.nip}
+                          onChange={(e) =>
+                            handleUpdatePeriodItem('kepalaSekolahList', idx, { nip: e.target.value })
+                          }
+                          className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-mono text-slate-900 focus:bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                          placeholder="19xxxxxxxxxxxxxx"
+                          required={idx === 0}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">Bulan Mulai Tugas</label>
+                        <select
+                          value={item.bulanMulai}
+                          onChange={(e) =>
+                            handleUpdatePeriodItem('kepalaSekolahList', idx, {
+                              bulanMulai: Number(e.target.value)
+                            })
+                          }
+                          className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-medium text-slate-900 focus:bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                        >
+                          {MONTH_OPTIONS.map((m) => (
+                            <option key={m.value} value={m.value}>
+                              {m.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">Bulan Akhir Tugas</label>
+                        <select
+                          value={item.bulanAkhir}
+                          onChange={(e) =>
+                            handleUpdatePeriodItem('kepalaSekolahList', idx, {
+                              bulanAkhir: Number(e.target.value)
+                            })
+                          }
+                          className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-medium text-slate-900 focus:bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                        >
+                          {MONTH_OPTIONS.filter((m) => m.value >= item.bulanMulai).map((m) => (
+                            <option key={m.value} value={m.value}>
+                              {m.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
 
-            {/* Bendahara BOSP */}
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
-              <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wider block">
-                2. Bendahara BOSP (Pemegang Kas Pengeluaran)
-              </span>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Nama Lengkap & Gelar</label>
-                <input
-                  type="text"
-                  value={formData.bendahara}
-                  onChange={(e) => handleChange('bendahara', e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                  placeholder="Nama Bendahara beserta gelar"
-                  required
-                />
+            {/* 2. Bendahara BOSP Multi-Periode */}
+            <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wider">
+                  2. Bendahara BOSP (Pemegang Kas Pengeluaran)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleAddPeriod('bendaharaList')}
+                  disabled={readOnly}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Tambah Bendahara
+                </button>
               </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">NIP Bendahara</label>
-                <input
-                  type="text"
-                  value={formData.nipBendahara}
-                  onChange={(e) => handleChange('nipBendahara', e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg font-mono text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                  placeholder="19xxxxxxxxxxxxxx"
-                  required
-                />
+
+              {(bdValidation.overlappingMonths.length > 0 || bdValidation.uncoveredMonths.length > 0) && (
+                <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-900 flex items-start gap-2">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    {bdValidation.overlappingMonths.length > 0 && (
+                      <p>
+                        <strong>Rentang tumpang tindih</strong> pada bulan:{' '}
+                        {bdValidation.overlappingMonths.map((m) => MONTH_NAMES_ID[m - 1]).join(', ')}.
+                      </p>
+                    )}
+                    {bdValidation.uncoveredMonths.length > 0 && (
+                      <p>
+                        <strong>Belum ada Bendahara</strong> untuk bulan:{' '}
+                        {bdValidation.uncoveredMonths.map((m) => MONTH_NAMES_ID[m - 1]).join(', ')}.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-2.5">
+                {bdPeriods.map((item, idx) => (
+                  <div
+                    key={item.id}
+                    className="p-3 bg-white rounded-xl border border-slate-200 space-y-2.5 shadow-2xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
+                        <CalendarRange className="w-3.5 h-3.5 text-emerald-600" />
+                        Periode #{idx + 1} ({MONTH_NAMES_ID[item.bulanMulai - 1]} – {MONTH_NAMES_ID[item.bulanAkhir - 1]})
+                      </span>
+                      {bdPeriods.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemovePeriod('bendaharaList', idx)}
+                          disabled={readOnly}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold text-rose-600 hover:bg-rose-50 rounded-md border border-rose-200 transition-colors cursor-pointer disabled:opacity-50"
+                          title="Hapus periode Bendahara ini"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          Hapus
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">Nama Lengkap &amp; Gelar</label>
+                        <input
+                          type="text"
+                          value={item.nama}
+                          onChange={(e) =>
+                            handleUpdatePeriodItem('bendaharaList', idx, { nama: e.target.value })
+                          }
+                          className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-semibold text-slate-900 focus:bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                          placeholder="Nama Bendahara beserta gelar"
+                          required={idx === 0}
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">NIP Bendahara</label>
+                        <input
+                          type="text"
+                          value={item.nip}
+                          onChange={(e) =>
+                            handleUpdatePeriodItem('bendaharaList', idx, { nip: e.target.value })
+                          }
+                          className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-mono text-slate-900 focus:bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                          placeholder="19xxxxxxxxxxxxxx"
+                          required={idx === 0}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">Bulan Mulai Tugas</label>
+                        <select
+                          value={item.bulanMulai}
+                          onChange={(e) =>
+                            handleUpdatePeriodItem('bendaharaList', idx, {
+                              bulanMulai: Number(e.target.value)
+                            })
+                          }
+                          className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-medium text-slate-900 focus:bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                        >
+                          {MONTH_OPTIONS.map((m) => (
+                            <option key={m.value} value={m.value}>
+                              {m.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">Bulan Akhir Tugas</label>
+                        <select
+                          value={item.bulanAkhir}
+                          onChange={(e) =>
+                            handleUpdatePeriodItem('bendaharaList', idx, {
+                              bulanAkhir: Number(e.target.value)
+                            })
+                          }
+                          className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-medium text-slate-900 focus:bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                        >
+                          {MONTH_OPTIONS.filter((m) => m.value >= item.bulanMulai).map((m) => (
+                            <option key={m.value} value={m.value}>
+                              {m.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           </div>

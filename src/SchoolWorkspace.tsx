@@ -1418,6 +1418,7 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
                 data={data}
                 metadata={metadata}
                 onUpdateMetadata={(newMeta) => !readOnly && setMetadata(newMeta)}
+                activeMonthIndex={activeMonthIndex}
               />
             )}
 

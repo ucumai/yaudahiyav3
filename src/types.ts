@@ -105,6 +105,14 @@ export interface RKASItem {
   }>;
 }
 
+export interface PejabatPeriode {
+  id: string;
+  nama: string;
+  nip: string;
+  bulanMulai: number; // 1 = Januari ... 12 = Desember
+  bulanAkhir: number; // 1 = Januari ... 12 = Desember
+}
+
 export interface SchoolMetadata {
   namaSekolah: string;
   npsn: string;
@@ -117,6 +125,8 @@ export interface SchoolMetadata {
   nipKepalaSekolah: string;
   bendahara: string;
   nipBendahara: string;
+  kepalaSekolahList?: PejabatPeriode[];
+  bendaharaList?: PejabatPeriode[];
   tahunAnggaran?: string;
   namaBendahara?: string;
   komiteSekolah?: string;

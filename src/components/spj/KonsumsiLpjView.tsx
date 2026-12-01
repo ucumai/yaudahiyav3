@@ -4,6 +4,7 @@ import { MONTH_NAMES_ID } from '../../utils/monthArchiveUtils';
 import { KopSuratResmi } from '../common/KopSuratResmi';
 import { PrintConfigToolbar } from '../common/PrintConfigToolbar';
 import { extractSpatialDataFromPDF } from '../../utils/pdfPrecisionParser';
+import { resolvePejabatForMonth, getKepalaSekolahPeriods } from '../../utils/pejabatHelper';
 import {
   saveKombelRecordToFirestore,
   fetchKombelFromFirestore,
@@ -623,19 +624,26 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
   );
 
   // Helper to build Pegawai List strictly from Master Data (no dummy data)
-  const buildPegawaiFromMaster = (teachersList: MasterGuru[], schoolMeta: SchoolMetadata): PegawaiItem[] => {
+  const buildPegawaiFromMaster = (
+    teachersList: MasterGuru[],
+    schoolMeta: SchoolMetadata,
+    dateOrMonth?: string | number
+  ): PegawaiItem[] => {
     const list: PegawaiItem[] = [];
-    if (schoolMeta.kepalaSekolah && schoolMeta.kepalaSekolah.trim()) {
+    const activeKepsek = resolvePejabatForMonth(schoolMeta, dateOrMonth, activeMonthIndex);
+    const kepName = activeKepsek.kepalaSekolah || schoolMeta.kepalaSekolah?.trim() || '';
+    const kepNipVal = activeKepsek.nipKepalaSekolah || schoolMeta.nipKepalaSekolah?.trim() || '-';
+    if (kepName) {
       list.push({
-        nama: schoolMeta.kepalaSekolah.trim(),
-        nip: schoolMeta.nipKepalaSekolah && schoolMeta.nipKepalaSekolah.trim() ? schoolMeta.nipKepalaSekolah.trim() : '-',
+        nama: kepName,
+        nip: kepNipVal || '-',
         pangkat: 'Pembina / Kepala Sekolah',
         jabatan: 'Kepala Satuan Pendidikan'
       });
     }
 
     (teachersList || []).forEach((t) => {
-      if (schoolMeta.kepalaSekolah && t.nama.trim().toLowerCase() === schoolMeta.kepalaSekolah.trim().toLowerCase()) {
+      if (kepName && t.nama.trim().toLowerCase() === kepName.toLowerCase()) {
         return;
       }
       list.push({
@@ -649,28 +657,35 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
     return list;
   };
 
+  const activeKombelPejabat = useMemo(
+    () => resolvePejabatForMonth(metadata, tanggal || tglSurat, activeMonthIndex),
+    [metadata, tanggal, tglSurat, activeMonthIndex]
+  );
+
   // List of teachers and principal for Susunan Acara dropdown options
   const teacherOptions = useMemo(() => {
     const opts: Array<{ nama: string; role: string }> = [];
-    if (metadata.kepalaSekolah && metadata.kepalaSekolah.trim()) {
-      opts.push({ nama: metadata.kepalaSekolah.trim(), role: 'Kepala Sekolah' });
+    const kepName = activeKombelPejabat.kepalaSekolah || metadata.kepalaSekolah?.trim() || '';
+    if (kepName) {
+      opts.push({ nama: kepName, role: 'Kepala Sekolah' });
     }
     (teachers || []).forEach((t) => {
-      if (metadata.kepalaSekolah && t.nama.trim().toLowerCase() === metadata.kepalaSekolah.trim().toLowerCase()) {
+      if (kepName && t.nama.trim().toLowerCase() === kepName.toLowerCase()) {
         return;
       }
       opts.push({ nama: t.nama.trim(), role: t.jabatan || 'Guru' });
     });
     return opts;
-  }, [teachers, metadata.kepalaSekolah]);
+  }, [teachers, activeKombelPejabat.kepalaSekolah, metadata.kepalaSekolah]);
 
   // 3. Susunan Acara Form State (Initialized dynamically from Master Data)
   const [acaraList, setAcaraList] = useState<AcaraItem[]>(() => {
-    const pemateriDefault = teachers.length > 0 ? teachers[0].nama : (metadata.kepalaSekolah || 'Narasumber / Fasilitator');
+    const kepName = activeKombelPejabat.kepalaSekolah || metadata.kepalaSekolah || 'Kepala Sekolah';
+    const pemateriDefault = teachers.length > 0 ? teachers[0].nama : (kepName || 'Narasumber / Fasilitator');
     const pembawaAcaraDefault = teachers.length > 1 ? teachers[1].nama : (teachers.length > 0 ? teachers[0].nama : 'Panitia Kombel');
     return [
       { jam: '12.30 – 13.00', agenda: 'Pembukaan & Doa', narasumber: pembawaAcaraDefault },
-      { jam: '13.00 – 13.15', agenda: 'Sambutan Kepala Sekolah', narasumber: metadata.kepalaSekolah || 'Kepala Sekolah' },
+      { jam: '13.00 – 13.15', agenda: 'Sambutan Kepala Sekolah', narasumber: kepName },
       { jam: '13.15 – 14.30', agenda: 'Penyampaian Materi : {materi}', narasumber: pemateriDefault },
       { jam: '14.30 – 14.45', agenda: 'Penutup & Tindak Lanjut', narasumber: pembawaAcaraDefault }
     ];
@@ -678,21 +693,52 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
 
   // 4. Pegawai (Daftar Hadir) Form State strictly from Master Data (NO dummy data)
   const [pegawaiList, setPegawaiList] = useState<PegawaiItem[]>(() => {
-    return buildPegawaiFromMaster(teachers, metadata);
+    return buildPegawaiFromMaster(teachers, metadata, tanggal || tglSurat);
   });
 
-  // Auto-sync pegawaiList whenever Master Data teachers or principal changes
+  // Auto-sync pegawaiList whenever Master Data teachers or principal for the active date/month changes
   useEffect(() => {
-    const fresh = buildPegawaiFromMaster(teachers, metadata);
+    const fresh = buildPegawaiFromMaster(teachers, metadata, tanggal || tglSurat);
     if (fresh.length > 0) {
       setPegawaiList(fresh);
     }
-  }, [teachers, metadata.kepalaSekolah, metadata.nipKepalaSekolah]);
+  }, [teachers, metadata, tanggal, tglSurat, activeMonthIndex]);
 
   // 5. Pejabat & Notulen Form State (Strictly from Master Data / Metadata)
-  const [kepsek, setKepsek] = useState(metadata.kepalaSekolah || '');
-  const [kepPangkat, setKepPangkat] = useState(metadata.kepalaSekolah ? 'Pembina / Kepala Sekolah' : '');
-  const [kepNip, setKepNip] = useState(metadata.nipKepalaSekolah || '');
+  const [kepsek, setKepsek] = useState(activeKombelPejabat.kepalaSekolah || metadata.kepalaSekolah || '');
+  const [kepPangkat, setKepPangkat] = useState(
+    activeKombelPejabat.kepalaSekolah || metadata.kepalaSekolah ? 'Pembina / Kepala Sekolah' : ''
+  );
+  const [kepNip, setKepNip] = useState(activeKombelPejabat.nipKepalaSekolah || metadata.nipKepalaSekolah || '');
+
+  // Auto-update Kepala Sekolah & NIP when tanggal / bulan / periode pejabat berubah
+  useEffect(() => {
+    const resolved = resolvePejabatForMonth(metadata, tanggal || tglSurat, activeMonthIndex);
+    if (!resolved.kepalaSekolah) return;
+    const knownPrincipalNames = new Set(
+      [
+        metadata.kepalaSekolah || '',
+        ...getKepalaSekolahPeriods(metadata).map((p) => p.nama)
+      ]
+        .map((n) => n.trim().toLowerCase())
+        .filter(Boolean)
+    );
+    setKepsek((prev) => {
+      const cleanPrev = prev.trim().toLowerCase();
+      if (!cleanPrev || knownPrincipalNames.has(cleanPrev)) {
+        return resolved.kepalaSekolah;
+      }
+      return prev;
+    });
+    setKepNip((prev) => {
+      const cleanPrev = prev.trim();
+      const currentName = kepsek.trim().toLowerCase();
+      if (!cleanPrev || !currentName || knownPrincipalNames.has(currentName)) {
+        return resolved.nipKepalaSekolah;
+      }
+      return prev;
+    });
+  }, [metadata, tanggal, tglSurat, activeMonthIndex]);
   const [notulen, setNotulen] = useState(() => {
     return teachers.length > 0 ? teachers[0].nama : '';
   });
@@ -837,6 +883,10 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
         ? `421.2/${baseNo}.${sessionIndex}-SD/${mm}/2026`
         : `421.2/${baseNo}-SD/${mm}/2026`;
 
+    const blankPejabat = resolvePejabatForMonth(metadata, cleanTanggal || cleanTglSurat, activeMonthIndex);
+    const blankKepName = blankPejabat.kepalaSekolah || metadata.kepalaSekolah || '';
+    const blankKepNip = blankPejabat.nipKepalaSekolah || metadata.nipKepalaSekolah || '';
+
     return {
       txId: id,
       status: 'draft',
@@ -860,14 +910,14 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
       bawa: 'Laptop\nBuku Notula Rapat\nBuku Administrasi Kelas\nBuku Catatan Pribadi',
       acaraList: [
         { jam: '12.30 – 13.00', agenda: 'Pembukaan & Doa', narasumber: teachers.length > 1 ? teachers[1].nama : (teachers.length > 0 ? teachers[0].nama : 'Panitia Kombel') },
-        { jam: '13.00 – 13.15', agenda: 'Sambutan Kepala Sekolah', narasumber: metadata.kepalaSekolah || 'Kepala Sekolah' },
-        { jam: '13.15 – 14.30', agenda: 'Penyampaian Materi : {materi}', narasumber: teachers.length > 0 ? teachers[0].nama : (metadata.kepalaSekolah || 'Narasumber / Fasilitator') },
+        { jam: '13.00 – 13.15', agenda: 'Sambutan Kepala Sekolah', narasumber: blankKepName || 'Kepala Sekolah' },
+        { jam: '13.15 – 14.30', agenda: 'Penyampaian Materi : {materi}', narasumber: teachers.length > 0 ? teachers[0].nama : (blankKepName || 'Narasumber / Fasilitator') },
         { jam: '14.30 – 14.45', agenda: 'Penutup & Tindak Lanjut', narasumber: teachers.length > 1 ? teachers[1].nama : (teachers.length > 0 ? teachers[0].nama : 'Panitia Kombel') }
       ],
-      pegawaiList: buildPegawaiFromMaster(teachers, metadata),
-      kepsek: metadata.kepalaSekolah || '',
-      kepPangkat: metadata.kepalaSekolah ? 'Pembina / Kepala Sekolah' : '',
-      kepNip: metadata.nipKepalaSekolah || '',
+      pegawaiList: buildPegawaiFromMaster(teachers, metadata, cleanTanggal || cleanTglSurat),
+      kepsek: blankKepName,
+      kepPangkat: blankKepName ? 'Pembina / Kepala Sekolah' : '',
+      kepNip: blankKepNip,
       notulen: teachers.length > 0 ? teachers[0].nama : '',
       agendaRapat: '',
       pdfTxt: '',
@@ -962,24 +1012,27 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
     setKepada(rec.kepada || (metadata.namaSekolah ? `Yth. Dewan Guru ${metadata.namaSekolah}` : 'Yth. Dewan Guru Satuan Pendidikan'));
     setDasar(rec.dasar || 'Program Tahunan {sekolah} tentang Pengembangan Kompetensi dan Profesionalitas Pendidik dan Kependidikan Tahun {tahunProg}\nKurikulum Operasional Satuan Pendidikan (KOSP) Tahun Pelajaran {tp}');
     setBawa(rec.bawa || 'Laptop\nBuku Notula Rapat\nBuku Administrasi Kelas\nBuku Catatan Pribadi');
+    const recPejabat = resolvePejabatForMonth(metadata, rec.tanggal || rec.tglSurat, activeMonthIndex);
+    const recKepName = recPejabat.kepalaSekolah || metadata.kepalaSekolah || '';
+    const recKepNip = recPejabat.nipKepalaSekolah || metadata.nipKepalaSekolah || '';
     if (rec.acaraList && rec.acaraList.length > 0) {
       setAcaraList(rec.acaraList);
     } else {
       setAcaraList([
         { jam: '12.30 – 13.00', agenda: 'Pembukaan & Doa', narasumber: teachers.length > 1 ? teachers[1].nama : (teachers.length > 0 ? teachers[0].nama : 'Panitia Kombel') },
-        { jam: '13.00 – 13.15', agenda: 'Sambutan Kepala Sekolah', narasumber: metadata.kepalaSekolah || 'Kepala Sekolah' },
-        { jam: '13.15 – 14.30', agenda: 'Penyampaian Materi : {materi}', narasumber: teachers.length > 0 ? teachers[0].nama : (metadata.kepalaSekolah || 'Narasumber / Fasilitator') },
+        { jam: '13.00 – 13.15', agenda: 'Sambutan Kepala Sekolah', narasumber: recKepName || 'Kepala Sekolah' },
+        { jam: '13.15 – 14.30', agenda: 'Penyampaian Materi : {materi}', narasumber: teachers.length > 0 ? teachers[0].nama : (recKepName || 'Narasumber / Fasilitator') },
         { jam: '14.30 – 14.45', agenda: 'Penutup & Tindak Lanjut', narasumber: teachers.length > 1 ? teachers[1].nama : (teachers.length > 0 ? teachers[0].nama : 'Panitia Kombel') }
       ]);
     }
     if (rec.pegawaiList && rec.pegawaiList.length > 0) {
       setPegawaiList(rec.pegawaiList);
     } else {
-      setPegawaiList(buildPegawaiFromMaster(teachers, metadata));
+      setPegawaiList(buildPegawaiFromMaster(teachers, metadata, rec.tanggal || rec.tglSurat));
     }
-    setKepsek(rec.kepsek || metadata.kepalaSekolah || '');
-    setKepPangkat(rec.kepPangkat || (metadata.kepalaSekolah ? 'Pembina / Kepala Sekolah' : ''));
-    setKepNip(rec.kepNip || metadata.nipKepalaSekolah || '');
+    setKepsek(rec.kepsek || recKepName);
+    setKepPangkat(rec.kepPangkat || (recKepName ? 'Pembina / Kepala Sekolah' : ''));
+    setKepNip(rec.kepNip || recKepNip);
     setNotulen(rec.notulen || (teachers.length > 0 ? teachers[0].nama : ''));
     setAgendaRapat(rec.agendaRapat || '');
     setPdfTxt(sanitizeKombelMateriText(rec.pdfTxt || ''));
@@ -1466,16 +1519,19 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
       setKepada(metadata.namaSekolah ? `Yth. Dewan Guru ${metadata.namaSekolah}` : 'Yth. Dewan Guru Satuan Pendidikan');
       setDasar('Program Tahunan {sekolah} tentang Pengembangan Kompetensi dan Profesionalitas Pendidik dan Kependidikan Tahun {tahunProg}\nKurikulum Operasional Satuan Pendidikan (KOSP) Tahun Pelajaran {tp}');
       setBawa('Laptop\nBuku Notula Rapat\nBuku Administrasi Kelas\nBuku Catatan Pribadi');
+      const manualPejabat = resolvePejabatForMonth(metadata, `2026-${mm}-14`, activeMonthIndex);
+      const manualKepName = manualPejabat.kepalaSekolah || metadata.kepalaSekolah || '';
+      const manualKepNip = manualPejabat.nipKepalaSekolah || metadata.nipKepalaSekolah || '';
       setAcaraList([
         { jam: '12.30 – 13.00', agenda: 'Pembukaan & Doa', narasumber: teachers.length > 1 ? teachers[1].nama : (teachers.length > 0 ? teachers[0].nama : 'Panitia Kombel') },
-        { jam: '13.00 – 13.15', agenda: 'Sambutan Kepala Sekolah', narasumber: metadata.kepalaSekolah || 'Kepala Sekolah' },
-        { jam: '13.15 – 14.30', agenda: 'Penyampaian Materi : {materi}', narasumber: teachers.length > 0 ? teachers[0].nama : (metadata.kepalaSekolah || 'Narasumber / Fasilitator') },
+        { jam: '13.00 – 13.15', agenda: 'Sambutan Kepala Sekolah', narasumber: manualKepName || 'Kepala Sekolah' },
+        { jam: '13.15 – 14.30', agenda: 'Penyampaian Materi : {materi}', narasumber: teachers.length > 0 ? teachers[0].nama : (manualKepName || 'Narasumber / Fasilitator') },
         { jam: '14.30 – 14.45', agenda: 'Penutup & Tindak Lanjut', narasumber: teachers.length > 1 ? teachers[1].nama : (teachers.length > 0 ? teachers[0].nama : 'Panitia Kombel') }
       ]);
-      setPegawaiList(buildPegawaiFromMaster(teachers, metadata));
-      setKepsek(metadata.kepalaSekolah || '');
-      setKepPangkat(metadata.kepalaSekolah ? 'Pembina / Kepala Sekolah' : '');
-      setKepNip(metadata.nipKepalaSekolah || '');
+      setPegawaiList(buildPegawaiFromMaster(teachers, metadata, `2026-${mm}-14`));
+      setKepsek(manualKepName);
+      setKepPangkat(manualKepName ? 'Pembina / Kepala Sekolah' : '');
+      setKepNip(manualKepNip);
       setNotulen(teachers.length > 0 ? teachers[0].nama : '');
       setAgendaRapat('Pekan Pembinaan & Koordinasi Komunitas Belajar (Kombel)');
       setNPembukaan('Acara pembinaan rutin dibuka dengan pembacaan doa bersama dan pengantar mengenai pentingnya pengembangan keprofesian berkelanjutan.');

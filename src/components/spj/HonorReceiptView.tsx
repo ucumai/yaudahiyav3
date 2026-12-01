@@ -18,6 +18,7 @@ import { getCoachesFromEskul } from '../master/EskulMasterTab';
 import { useSchool } from '../../context/SchoolContext';
 import { readLS, writeLS } from '../../lib/schoolStorage';
 import { fetchPerbaikanFromFirestore } from '../../lib/firebaseSync';
+import { resolvePejabatForMonth } from '../../utils/pejabatHelper';
 import { Download, Users, UserCheck, Hammer, Trophy } from 'lucide-react';
 
 interface HonorReceiptViewProps {
@@ -101,6 +102,11 @@ export const HonorReceiptView: React.FC<HonorReceiptViewProps> = ({
   useEffect(() => {
     setTanggalDokumen(getDefaultTanggalDokumen(metadata.bulanTahun));
   }, [metadata.bulanTahun]);
+
+  const pejabat = useMemo(
+    () => resolvePejabatForMonth(metadata, tanggalDokumen, activeMonthIndex),
+    [metadata, tanggalDokumen, activeMonthIndex]
+  );
 
   const [perbaikanStore, setPerbaikanStore] = useState<Record<number, MonthPerbaikanData>>(() => {
     const saved = readLS<Record<number, MonthPerbaikanData>>(schoolId, 'perbaikan_store_v2', {});
@@ -694,8 +700,8 @@ export const HonorReceiptView: React.FC<HonorReceiptViewProps> = ({
                 <p className="font-bold text-slate-900">Bendahara BOSP</p>
               </div>
               <div>
-                <p className="font-bold text-slate-900 underline">{metadata.bendahara}</p>
-                <p className="text-[10px] text-slate-600 font-mono">NIP. {metadata.nipBendahara}</p>
+                <p className="font-bold text-slate-900 underline">{pejabat.bendahara}</p>
+                <p className="text-[10px] text-slate-600 font-mono">NIP. {pejabat.nipBendahara}</p>
               </div>
             </div>
 
@@ -707,9 +713,9 @@ export const HonorReceiptView: React.FC<HonorReceiptViewProps> = ({
                 <p className="font-bold text-slate-900">Kepala Satuan Pendidikan</p>
               </div>
               <div>
-                <p className="font-bold text-slate-900 underline">{metadata.kepalaSekolah}</p>
+                <p className="font-bold text-slate-900 underline">{pejabat.kepalaSekolah}</p>
                 <p className="text-[10px] text-slate-600 font-mono">
-                  NIP. {metadata.nipKepalaSekolah}
+                  NIP. {pejabat.nipKepalaSekolah}
                 </p>
               </div>
             </div>

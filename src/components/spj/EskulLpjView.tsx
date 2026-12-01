@@ -24,6 +24,7 @@ import { EskulReportModal } from '../master/EskulReportModal';
 import { getPramukaAgendaByMonth } from '../master/PramukaProgramTahunanDocument';
 import { generateWeeklyMateriFromProta, generateWeeklyMateriForAnyEskul } from '../../utils/pramukaProtaIntegration';
 import { findEskulProtaProfile } from '../../data/eskulProtaDataBank';
+import { resolvePejabatForMonth } from '../../utils/pejabatHelper';
 import {
   saveEskulRecordToFirestore,
   saveEskulMasterSiswaToFirestore,
@@ -1716,6 +1717,16 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
     activeRecordRef.current = activeRecord;
   }, [activeRecord]);
 
+  const activePejabat = useMemo(
+    () =>
+      resolvePejabatForMonth(
+        metadata,
+        activeRecord?.programConfig?.tanggalSurat,
+        currentMonthIndex + 1
+      ),
+    [metadata, activeRecord?.programConfig?.tanggalSurat, currentMonthIndex]
+  );
+
   // Teks Pendahuluan Terpadu Khusus Pramuka SD (Siaga & Penggalang)
   const pendahuluanText = useMemo(() => {
     if (isPramukaEskul) {
@@ -3180,10 +3191,10 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                   Pihak yang Menyetujui Pembayaran (Setuju dibayar):
                 </span>
                 <p className="text-xs font-bold text-slate-800">
-                  Kepala Sekolah: {metadata.kepalaSekolah || 'Kepala Sekolah'}
+                  Kepala Sekolah: {activePejabat.kepalaSekolah || 'Kepala Sekolah'}
                 </p>
                 <p className="text-[11px] text-slate-500 font-mono">
-                  NIP. {metadata.nipKepalaSekolah || '-'}
+                  NIP. {activePejabat.nipKepalaSekolah || '-'}
                 </p>
               </div>
 
@@ -3192,10 +3203,10 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                   Pihak Pembayar Honor (Lunas dibayar):
                 </span>
                 <p className="text-xs font-bold text-slate-800">
-                  Bendahara BOSP: {metadata.namaBendahara || 'Bendahara Sekolah'}
+                  Bendahara BOSP: {activePejabat.bendahara || 'Bendahara Sekolah'}
                 </p>
                 <p className="text-[11px] text-slate-500 font-mono">
-                  NIP. {metadata.nipBendahara || '-'}
+                  NIP. {activePejabat.nipBendahara || '-'}
                 </p>
               </div>
             </div>
@@ -4053,16 +4064,16 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                     <p>Setuju dibayar,</p>
                     <p className="font-bold">Kepala Sekolah</p>
                     <div className="h-16"></div>
-                    <p className="font-bold underline">{metadata.kepalaSekolah || 'MAHBUBILLAH, S.Pd'}</p>
-                    <p>NIP. {metadata.nipKepalaSekolah || '196710151988031006'}</p>
+                    <p className="font-bold underline">{activePejabat.kepalaSekolah || 'MAHBUBILLAH, S.Pd'}</p>
+                    <p>NIP. {activePejabat.nipKepalaSekolah || '196710151988031006'}</p>
                   </div>
 
                   <div>
                     <p>Lunas dibayar, 05/{String(currentMonthIndex + 1).padStart(2, '0')}/{metadata.tahunAnggaran || '2025'}</p>
                     <p className="font-bold">Bendahara</p>
                     <div className="h-16"></div>
-                    <p className="font-bold underline">{metadata.namaBendahara || 'RUKMIATI, S.Pd.SD'}</p>
-                    <p>NIP. {metadata.nipBendahara || '196606111994022001'}</p>
+                    <p className="font-bold underline">{activePejabat.bendahara || 'RUKMIATI, S.Pd.SD'}</p>
+                    <p>NIP. {activePejabat.nipBendahara || '196606111994022001'}</p>
                   </div>
                 </div>
               </section>
@@ -4087,6 +4098,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                   const specificBkuNo = pelatihTx?.no_bku && pelatihTx.no_bku !== '-' ? pelatihTx.no_bku : (currentPrimaryTx?.no_bku && currentPrimaryTx.no_bku !== '-' ? currentPrimaryTx.no_bku : 'BOSP');
                   const kwitansiNomor = `${specificBkuNo}/KW-PELATIH-${pIdx + 1}/${String(currentMonthIndex + 1).padStart(2, '0')}/${metadata.tahunAnggaran || '2025'}`;
                   const tglCetak = pelatihTx?.tanggal || currentPrimaryTx?.tanggal || `28/${String(currentMonthIndex + 1).padStart(2, '0')}/${metadata.tahunAnggaran || '2025'}`;
+                  const kwPejabat = resolvePejabatForMonth(metadata, tglCetak, currentMonthIndex + 1);
 
                   return (
                     <section
@@ -4263,8 +4275,8 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                               <p className="font-bold">Kepala Sekolah</p>
                             </div>
                             <div>
-                              <p className="font-bold underline">{metadata.kepalaSekolah || 'MAHBUBILLAH, S.Pd'}</p>
-                              <p className="text-[10px] font-mono">NIP. {metadata.nipKepalaSekolah || '-'}</p>
+                              <p className="font-bold underline">{kwPejabat.kepalaSekolah || 'MAHBUBILLAH, S.Pd'}</p>
+                              <p className="text-[10px] font-mono">NIP. {kwPejabat.nipKepalaSekolah || '-'}</p>
                             </div>
                           </div>
 
@@ -4275,8 +4287,8 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                               <p className="font-bold">Bendahara BOSP</p>
                             </div>
                             <div>
-                              <p className="font-bold underline">{metadata.namaBendahara || 'RUKMIATI, S.Pd.SD'}</p>
-                              <p className="text-[10px] font-mono">NIP. {metadata.nipBendahara || '-'}</p>
+                              <p className="font-bold underline">{kwPejabat.bendahara || 'RUKMIATI, S.Pd.SD'}</p>
+                              <p className="text-[10px] font-mono">NIP. {kwPejabat.nipBendahara || '-'}</p>
                             </div>
                           </div>
 
@@ -4364,8 +4376,8 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                     <p>Mengetahui,</p>
                     <p className="font-bold">Kepala Sekolah</p>
                     <div className="h-16"></div>
-                    <p className="font-bold underline">{metadata.kepalaSekolah || 'SUBUR, S.Pd.SD'}</p>
-                    <p>NIP. {metadata.nipKepalaSekolah || '197002111993081001'}</p>
+                    <p className="font-bold underline">{activePejabat.kepalaSekolah || 'SUBUR, S.Pd.SD'}</p>
+                    <p>NIP. {activePejabat.nipKepalaSekolah || '197002111993081001'}</p>
                   </div>
                 </div>
               </section>
@@ -4424,8 +4436,8 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                     <p>Mengetahui,</p>
                     <p className="font-bold">Kepala Sekolah</p>
                     <div className="h-16"></div>
-                    <p className="font-bold underline">{metadata.kepalaSekolah}</p>
-                    <p>NIP. {metadata.nipKepalaSekolah}</p>
+                    <p className="font-bold underline">{activePejabat.kepalaSekolah}</p>
+                    <p>NIP. {activePejabat.nipKepalaSekolah}</p>
                   </div>
 
                   <div className="text-right">
@@ -4664,8 +4676,8 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                     <p>Mengetahui,</p>
                     <p className="font-bold">Kepala Sekolah</p>
                     <div className="h-20" />
-                    <p className="font-bold underline">{metadata.kepalaSekolah}</p>
-                    <p>NIP. {metadata.nipKepalaSekolah}</p>
+                    <p className="font-bold underline">{activePejabat.kepalaSekolah}</p>
+                    <p>NIP. {activePejabat.nipKepalaSekolah}</p>
                   </div>
 
                   <div className="text-right">
@@ -4760,8 +4772,8 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                     <p>Mengetahui,</p>
                     <p className="font-bold">Kepala Sekolah,</p>
                     <div className="h-20" />
-                    <p className="font-bold underline">{metadata.kepalaSekolah}</p>
-                    <p>NIP. {metadata.nipKepalaSekolah}</p>
+                    <p className="font-bold underline">{activePejabat.kepalaSekolah}</p>
+                    <p>NIP. {activePejabat.nipKepalaSekolah}</p>
                   </div>
 
                   <div className="text-right">

@@ -2,6 +2,7 @@ import React from 'react';
 import { TransaksiBKU, SchoolMetadata } from '../types';
 import { formatRupiah } from './SummaryCards';
 import { terbilang } from '../utils/terbilang';
+import { resolvePejabatForMonth } from '../utils/pejabatHelper';
 import { Building2 } from 'lucide-react';
 
 export type PaperSize = 'A4' | 'F4';
@@ -14,6 +15,7 @@ interface SingleKwitansiProps {
   customTanggalCetak?: string;
   paperSize?: PaperSize;
   density?: DensityMode;
+  activeMonthIndex?: number;
 }
 
 export const SingleKwitansi: React.FC<SingleKwitansiProps> = ({
@@ -22,11 +24,18 @@ export const SingleKwitansi: React.FC<SingleKwitansiProps> = ({
   customKota = 'Bogor',
   customTanggalCetak,
   paperSize = 'A4',
-  density = 'auto'
+  density = 'auto',
+  activeMonthIndex
 }) => {
   const nominal = transaction.total_pengeluaran_bku > 0
     ? transaction.total_pengeluaran_bku
     : transaction.total_pemasukan_bku;
+
+  const pejabat = resolvePejabatForMonth(
+    metadata,
+    transaction.tanggal || customTanggalCetak,
+    activeMonthIndex
+  );
 
   const terbilangStr = terbilang(nominal);
   const itemCount = transaction.rincian_barang.length;
@@ -231,8 +240,8 @@ export const SingleKwitansi: React.FC<SingleKwitansiProps> = ({
           </div>
 
           <div className="pt-1 border-t border-slate-300 print:border-black">
-            <p className="font-bold text-slate-900 underline text-[11px] truncate">{metadata.kepalaSekolah}</p>
-            <p className="text-[9px] text-slate-600 font-mono">NIP. {metadata.nipKepalaSekolah}</p>
+            <p className="font-bold text-slate-900 underline text-[11px] truncate">{pejabat.kepalaSekolah}</p>
+            <p className="text-[9px] text-slate-600 font-mono">NIP. {pejabat.nipKepalaSekolah}</p>
           </div>
         </div>
 
@@ -248,8 +257,8 @@ export const SingleKwitansi: React.FC<SingleKwitansiProps> = ({
           </div>
 
           <div className="pt-1 border-t border-slate-300 print:border-black">
-            <p className="font-bold text-slate-900 underline text-[11px] truncate">{metadata.bendahara}</p>
-            <p className="text-[9px] text-slate-600 font-mono">NIP. {metadata.nipBendahara}</p>
+            <p className="font-bold text-slate-900 underline text-[11px] truncate">{pejabat.bendahara}</p>
+            <p className="text-[9px] text-slate-600 font-mono">NIP. {pejabat.nipBendahara}</p>
           </div>
         </div>
       </div>

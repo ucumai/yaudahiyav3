@@ -24,6 +24,7 @@ import { readLS, writeLS } from '../../lib/schoolStorage';
 import { formatRupiah } from '../SummaryCards';
 import { PrintConfigToolbar } from '../common/PrintConfigToolbar';
 import { terbilang } from '../../utils/terbilang';
+import { resolvePejabatForMonth } from '../../utils/pejabatHelper';
 import {
   Hammer,
   Printer,
@@ -1711,10 +1712,11 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
   const kabKota = metadata.kabupatenKota?.trim() || 'Kabupaten / Kota';
   const provinsi = metadata.provinsi?.trim() || 'Jawa Barat';
   const desaKecamatan = metadata.desaKecamatan?.trim() || '';
-  const kepalaSekolah = metadata.kepalaSekolah?.trim() || 'Kepala Sekolah';
-  const nipKepalaSekolah = metadata.nipKepalaSekolah?.trim() || '-';
-  const bendahara = metadata.bendahara?.trim() || 'Bendahara Sekolah';
-  const nipBendahara = metadata.nipBendahara?.trim() || '-';
+  const resolvedPejabat = resolvePejabatForMonth(metadata, config?.tglBA || config?.tglSurat, selectedMonthIndex);
+  const kepalaSekolah = resolvedPejabat.kepalaSekolah || 'Kepala Sekolah';
+  const nipKepalaSekolah = resolvedPejabat.nipKepalaSekolah || '-';
+  const bendahara = resolvedPejabat.bendahara || 'Bendahara Sekolah';
+  const nipBendahara = resolvedPejabat.nipBendahara || '-';
   const sumberDana = metadata.sumberDana?.trim() || 'Dana BOSP';
   const tahunAnggaran = currentYear;
 

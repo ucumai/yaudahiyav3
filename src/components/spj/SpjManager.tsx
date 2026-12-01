@@ -251,6 +251,7 @@ export const SpjManager: React.FC<SpjManagerProps> = ({
             data={data}
             metadata={metadata}
             onUpdateMetadata={onUpdateMetadata}
+            activeMonthIndex={activeMonthIndex}
           />
         )}
 
@@ -323,11 +324,11 @@ export const SpjManager: React.FC<SpjManagerProps> = ({
         )}
 
         {activeSubTab === 'sptjb' && (
-          <SptjbView data={data} metadata={metadata} />
+          <SptjbView data={data} metadata={metadata} activeMonthIndex={activeMonthIndex} />
         )}
 
         {activeSubTab === 'rekap' && (
-          <RekapSpjView data={data} metadata={metadata} />
+          <RekapSpjView data={data} metadata={metadata} activeMonthIndex={activeMonthIndex} />
         )}
       </div>
     </div>

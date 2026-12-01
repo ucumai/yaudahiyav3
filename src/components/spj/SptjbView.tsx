@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { TransaksiBKU, SchoolMetadata } from '../../types';
 import { KopSuratResmi } from '../common/KopSuratResmi';
 import { formatRupiah } from '../SummaryCards';
+import { resolvePejabatForMonth } from '../../utils/pejabatHelper';
 import {
   FileText,
   Printer,
@@ -17,13 +18,19 @@ import {
 interface SptjbViewProps {
   data: TransaksiBKU[];
   metadata: SchoolMetadata;
+  activeMonthIndex?: number;
 }
 
-export const SptjbView: React.FC<SptjbViewProps> = ({ data, metadata }) => {
+export const SptjbView: React.FC<SptjbViewProps> = ({ data, metadata, activeMonthIndex }) => {
   const [nomorSptjb, setNomorSptjb] = useState('421.2/028/SPTJB-BOSP/II/2026');
   const [tanggalSptjb, setTanggalSptjb] = useState('28 Februari 2026');
   const [tahapBosp, setTahapBosp] = useState('Tahap I (Januari - Juni)');
   const [tahunAnggaran, setTahunAnggaran] = useState('2026');
+
+  const pejabat = useMemo(
+    () => resolvePejabatForMonth(metadata, tanggalSptjb, activeMonthIndex),
+    [metadata, tanggalSptjb, activeMonthIndex]
+  );
 
   // Filter transactions
   const pengeluaranList = useMemo(() => {
@@ -57,8 +64,8 @@ TAHUN ANGGARAN ${tahunAnggaran}
 Nomor: ${nomorSptjb}
 
 Yang bertanda tangan di bawah ini:
-Nama                    : ${metadata.kepalaSekolah}
-NIP                     : ${metadata.nipKepalaSekolah}
+Nama                    : ${pejabat.kepalaSekolah}
+NIP                     : ${pejabat.nipKepalaSekolah}
 Jabatan                 : Kepala Sekolah ${metadata.namaSekolah}
 NPSN                    : ${metadata.npsn}
 Alamat Satuan Pendidikan: ${metadata.alamatLengkap || metadata.desaKecamatan}
@@ -82,8 +89,8 @@ ${metadata.namaSekolah}
 
 
 
-${metadata.kepalaSekolah}
-NIP. ${metadata.nipKepalaSekolah}
+${pejabat.kepalaSekolah}
+NIP. ${pejabat.nipKepalaSekolah}
     `.trim();
 
     const blob = new Blob([text], { type: 'text/plain;charset=utf-8;' });
@@ -184,12 +191,12 @@ NIP. ${metadata.nipKepalaSekolah}
               <tr>
                 <td className="w-48 py-1 font-medium text-slate-700">1. Nama Lengkap</td>
                 <td className="w-4 py-1">:</td>
-                <td className="py-1 font-bold text-slate-900">{metadata.kepalaSekolah}</td>
+                <td className="py-1 font-bold text-slate-900">{pejabat.kepalaSekolah}</td>
               </tr>
               <tr>
                 <td className="py-1 font-medium text-slate-700">2. NIP</td>
                 <td className="py-1">:</td>
-                <td className="py-1 font-mono text-slate-900">{metadata.nipKepalaSekolah}</td>
+                <td className="py-1 font-mono text-slate-900">{pejabat.nipKepalaSekolah}</td>
               </tr>
               <tr>
                 <td className="py-1 font-medium text-slate-700">3. Jabatan</td>
@@ -265,8 +272,8 @@ NIP. ${metadata.nipKepalaSekolah}
                 <p className="font-bold text-slate-900">Bendahara BOSP</p>
               </div>
               <div>
-                <p className="font-bold text-slate-900 underline">{metadata.bendahara}</p>
-                <p className="text-[10px] text-slate-600 font-mono">NIP. {metadata.nipBendahara}</p>
+                <p className="font-bold text-slate-900 underline">{pejabat.bendahara}</p>
+                <p className="text-[10px] text-slate-600 font-mono">NIP. {pejabat.nipBendahara}</p>
               </div>
             </div>
 
@@ -276,8 +283,8 @@ NIP. ${metadata.nipKepalaSekolah}
                 <p className="font-bold text-slate-900">Kepala Satuan Pendidikan</p>
               </div>
               <div>
-                <p className="font-bold text-slate-900 underline">{metadata.kepalaSekolah}</p>
-                <p className="text-[10px] text-slate-600 font-mono">NIP. {metadata.nipKepalaSekolah}</p>
+                <p className="font-bold text-slate-900 underline">{pejabat.kepalaSekolah}</p>
+                <p className="text-[10px] text-slate-600 font-mono">NIP. {pejabat.nipKepalaSekolah}</p>
               </div>
             </div>
           </div>

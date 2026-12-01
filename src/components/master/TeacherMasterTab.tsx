@@ -153,18 +153,29 @@ export const TeacherMasterTab: React.FC<TeacherMasterTabProps> = ({
   const handleSetAsKepalaSekolah = (t: MasterGuru, currentlyActive?: boolean) => {
     if (readOnly) return;
     if (currentlyActive) {
+      const filteredList = (metadata.kepalaSekolahList || []).map((item) =>
+        isRoleMatched(item.nama, t.nama) ? { ...item, nama: '', nip: '' } : item
+      );
       onUpdateMetadata({
         ...metadata,
         kepalaSekolah: '',
-        nipKepalaSekolah: ''
+        nipKepalaSekolah: '',
+        ...(filteredList.length > 0 ? { kepalaSekolahList: filteredList } : {})
       });
       showToast(`Peran Kepala Sekolah untuk ${t.nama} dilepas.`);
       return;
     }
+    const nipVal = t.nip !== '-' ? t.nip : '';
+    const existingList = metadata.kepalaSekolahList || [];
+    const updatedList =
+      existingList.length > 0
+        ? existingList.map((item, idx) => (idx === 0 ? { ...item, nama: t.nama, nip: nipVal } : item))
+        : [{ id: 'ks-1', nama: t.nama, nip: nipVal, bulanMulai: 1, bulanAkhir: 12 }];
     onUpdateMetadata({
       ...metadata,
       kepalaSekolah: t.nama,
-      nipKepalaSekolah: t.nip !== '-' ? t.nip : ''
+      nipKepalaSekolah: nipVal,
+      kepalaSekolahList: updatedList
     });
     showToast(`${t.nama} ditetapkan sebagai Kepala Sekolah (KPA/PPK) di Profil & Kwitansi.`);
   };
@@ -172,20 +183,31 @@ export const TeacherMasterTab: React.FC<TeacherMasterTabProps> = ({
   const handleSetAsBendahara = (t: MasterGuru, currentlyActive?: boolean) => {
     if (readOnly) return;
     if (currentlyActive) {
+      const filteredList = (metadata.bendaharaList || []).map((item) =>
+        isRoleMatched(item.nama, t.nama) ? { ...item, nama: '', nip: '' } : item
+      );
       onUpdateMetadata({
         ...metadata,
         bendahara: '',
         namaBendahara: '',
-        nipBendahara: ''
+        nipBendahara: '',
+        ...(filteredList.length > 0 ? { bendaharaList: filteredList } : {})
       });
       showToast(`Peran Bendahara BOSP untuk ${t.nama} dilepas.`);
       return;
     }
+    const nipVal = t.nip !== '-' ? t.nip : '';
+    const existingList = metadata.bendaharaList || [];
+    const updatedList =
+      existingList.length > 0
+        ? existingList.map((item, idx) => (idx === 0 ? { ...item, nama: t.nama, nip: nipVal } : item))
+        : [{ id: 'bd-1', nama: t.nama, nip: nipVal, bulanMulai: 1, bulanAkhir: 12 }];
     onUpdateMetadata({
       ...metadata,
       bendahara: t.nama,
       namaBendahara: t.nama,
-      nipBendahara: t.nip !== '-' ? t.nip : ''
+      nipBendahara: nipVal,
+      bendaharaList: updatedList
     });
     showToast(`${t.nama} ditetapkan sebagai Bendahara BOSP di Profil & Kwitansi.`);
   };

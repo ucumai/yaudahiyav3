@@ -4,6 +4,7 @@ import { KopSuratResmi } from '../common/KopSuratResmi';
 import { PrintConfigToolbar } from '../common/PrintConfigToolbar';
 import { formatRupiah } from '../SummaryCards';
 import { MonthlyArchiveCards } from '../MonthlyArchiveCards';
+import { resolvePejabatForMonth } from '../../utils/pejabatHelper';
 import {
   Sparkles,
   Printer,
@@ -26,6 +27,7 @@ interface AlkebLpjViewProps {
   monthlyArchives?: MonthlyArchive[];
   activeMonthId?: string | null;
   onSelectMonth?: (monthId: string) => void;
+  activeMonthIndex?: number;
 }
 
 interface AlkebItemRow {
@@ -52,7 +54,8 @@ export const AlkebLpjView: React.FC<AlkebLpjViewProps> = ({
   onOpenBastDocs,
   monthlyArchives,
   activeMonthId,
-  onSelectMonth
+  onSelectMonth,
+  activeMonthIndex
 }) => {
   const [judulLaporan, setJudulLaporan] = useState('LAPORAN PERTANGGUNGJAWABAN (LPJ) BELANJA ALAT KEBERSIHAN & BAHAN SANITASI (ALKEB)');
   const [namaKegiatan, setNamaKegiatan] = useState('Pemeliharaan Sanitasi, Kesehatan Lingkungan & Kebersihan Sekolah Sehat');
@@ -65,6 +68,11 @@ export const AlkebLpjView: React.FC<AlkebLpjViewProps> = ({
       setTanggalLaporan(`28 ${metadata.bulanTahun}`);
     }
   }, [metadata.bulanTahun]);
+
+  const pejabat = useMemo(
+    () => resolvePejabatForMonth(metadata, tanggalLaporan, activeMonthIndex),
+    [metadata, tanggalLaporan, activeMonthIndex]
+  );
 
   // Filter items matching Kebersihan / Sanitasi / Alkeb (prefer synchronized barangList)
   const alkebRows: AlkebItemRow[] = useMemo(() => {
@@ -371,8 +379,8 @@ export const AlkebLpjView: React.FC<AlkebLpjViewProps> = ({
                 <p className="font-bold text-slate-900">Bendahara BOSP</p>
               </div>
               <div>
-                <p className="font-bold text-slate-900 underline">{metadata.bendahara}</p>
-                <p className="text-[10px] text-slate-600 font-mono">NIP. {metadata.nipBendahara}</p>
+                <p className="font-bold text-slate-900 underline">{pejabat.bendahara}</p>
+                <p className="text-[10px] text-slate-600 font-mono">NIP. {pejabat.nipBendahara}</p>
               </div>
             </div>
 
@@ -382,8 +390,8 @@ export const AlkebLpjView: React.FC<AlkebLpjViewProps> = ({
                 <p className="font-bold text-slate-900">Kepala Satuan Pendidikan</p>
               </div>
               <div>
-                <p className="font-bold text-slate-900 underline">{metadata.kepalaSekolah}</p>
-                <p className="text-[10px] text-slate-600 font-mono">NIP. {metadata.nipKepalaSekolah}</p>
+                <p className="font-bold text-slate-900 underline">{pejabat.kepalaSekolah}</p>
+                <p className="text-[10px] text-slate-600 font-mono">NIP. {pejabat.nipKepalaSekolah}</p>
               </div>
             </div>
           </div>

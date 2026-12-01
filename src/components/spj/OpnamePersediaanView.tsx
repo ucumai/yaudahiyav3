@@ -3,6 +3,7 @@ import { SchoolMetadata, LogistikBarang, MasterGuru } from '../../types';
 import { KopSuratResmi } from '../common/KopSuratResmi';
 import { useSchool } from '../../context/SchoolContext';
 import { readLS, writeLS } from '../../lib/schoolStorage';
+import { resolvePejabatForMonth } from '../../utils/pejabatHelper';
 import {
   Printer,
   Download,
@@ -57,6 +58,7 @@ interface OpnamePersediaanViewProps {
   tanggalCetak?: string;
   namaPengurusBarang?: string;
   nipPengurusBarang?: string;
+  activeMonthIndex?: number;
 }
 
 export const OpnamePersediaanView: React.FC<OpnamePersediaanViewProps> = ({
@@ -66,7 +68,8 @@ export const OpnamePersediaanView: React.FC<OpnamePersediaanViewProps> = ({
   periodeText = 'FEBRUARI 2026',
   tanggalCetak = '28 Februari 2026',
   namaPengurusBarang = 'Nurhayati, S.Pd.',
-  nipPengurusBarang = '198804152014032002'
+  nipPengurusBarang = '198804152014032002',
+  activeMonthIndex
 }) => {
   const { schoolId } = useSchool();
   // Submenu filter kategori: 'ALL' (Semua), 'ATK' (Khusus ATK), 'ALKEB' (Khusus Alat Kebersihan)
@@ -86,14 +89,15 @@ export const OpnamePersediaanView: React.FC<OpnamePersediaanViewProps> = ({
   });
 
   // State Override Dokumen (Periode, Tanggal, Pejabat)
+  const initialPejabat = resolvePejabatForMonth(metadata, tanggalCetak || periodeText, activeMonthIndex);
   const [docPeriode, setDocPeriode] = useState<string>(periodeText);
   const [docTanggal, setDocTanggal] = useState<string>(tanggalCetak);
   const [docNamaPengurus, setDocNamaPengurus] = useState<string>(namaPengurusBarang);
   const [docNipPengurus, setDocNipPengurus] = useState<string>(nipPengurusBarang);
-  const [docNamaBendahara, setDocNamaBendahara] = useState<string>(metadata.bendahara || 'Siti Aminah, S.Pd.');
-  const [docNipBendahara, setDocNipBendahara] = useState<string>(metadata.nipBendahara || '198503202010012015');
-  const [docNamaKepsek, setDocNamaKepsek] = useState<string>(metadata.kepalaSekolah || 'Drs. H. Mulyadi, M.Pd.');
-  const [docNipKepsek, setDocNipKepsek] = useState<string>(metadata.nipKepalaSekolah || '196805121993031004');
+  const [docNamaBendahara, setDocNamaBendahara] = useState<string>(initialPejabat.bendahara || 'Siti Aminah, S.Pd.');
+  const [docNipBendahara, setDocNipBendahara] = useState<string>(initialPejabat.nipBendahara || '198503202010012015');
+  const [docNamaKepsek, setDocNamaKepsek] = useState<string>(initialPejabat.kepalaSekolah || 'Drs. H. Mulyadi, M.Pd.');
+  const [docNipKepsek, setDocNipKepsek] = useState<string>(initialPejabat.nipKepalaSekolah || '196805121993031004');
 
   // Sinkronisasi bila props awal berubah
   useEffect(() => {
@@ -110,11 +114,12 @@ export const OpnamePersediaanView: React.FC<OpnamePersediaanViewProps> = ({
   }, [namaPengurusBarang, nipPengurusBarang]);
 
   useEffect(() => {
-    if (metadata.bendahara) setDocNamaBendahara(metadata.bendahara);
-    if (metadata.nipBendahara) setDocNipBendahara(metadata.nipBendahara);
-    if (metadata.kepalaSekolah) setDocNamaKepsek(metadata.kepalaSekolah);
-    if (metadata.nipKepalaSekolah) setDocNipKepsek(metadata.nipKepalaSekolah);
-  }, [metadata]);
+    const resolved = resolvePejabatForMonth(metadata, docTanggal || docPeriode, activeMonthIndex);
+    if (resolved.bendahara) setDocNamaBendahara(resolved.bendahara);
+    if (resolved.nipBendahara) setDocNipBendahara(resolved.nipBendahara);
+    if (resolved.kepalaSekolah) setDocNamaKepsek(resolved.kepalaSekolah);
+    if (resolved.nipKepalaSekolah) setDocNipKepsek(resolved.nipKepalaSekolah);
+  }, [metadata, docTanggal, docPeriode, activeMonthIndex]);
 
   const updatePrintSettings = (updates: Partial<OpnamePrintSettings>) => {
     setPrintSettings((prev) => {

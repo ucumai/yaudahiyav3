@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { TransaksiBKU, SchoolMetadata } from '../types';
 import { SingleKwitansi, PaperSize, DensityMode } from './SingleKwitansi';
 import { formatRupiah } from './SummaryCards';
+import { resolvePejabatForMonth, MONTH_NAMES_ID } from '../utils/pejabatHelper';
 import {
   Printer,
   Receipt,
@@ -22,12 +23,14 @@ interface KwitansiManagerProps {
   data: TransaksiBKU[];
   metadata: SchoolMetadata;
   onUpdateMetadata: (newMetadata: SchoolMetadata) => void;
+  activeMonthIndex?: number;
 }
 
 export const KwitansiManager: React.FC<KwitansiManagerProps> = ({
   data,
   metadata,
-  onUpdateMetadata
+  onUpdateMetadata,
+  activeMonthIndex
 }) => {
   // Only include Pengeluaran with valid BNU
   const kwitansiList = useMemo(() => {
@@ -90,6 +93,16 @@ export const KwitansiManager: React.FC<KwitansiManagerProps> = ({
   }, [kwitansiList, searchTerm]);
 
   const activeTransaction = filteredKwitansi[selectedBnuIndex] || filteredKwitansi[0] || kwitansiList[0];
+
+  const activePejabat = useMemo(
+    () =>
+      resolvePejabatForMonth(
+        metadata,
+        activeTransaction?.tanggal || customTanggal,
+        activeMonthIndex
+      ),
+    [metadata, activeTransaction?.tanggal, customTanggal, activeMonthIndex]
+  );
 
   const totalPengeluaranAll = useMemo(() => {
     return kwitansiList.reduce((acc, curr) => acc + curr.total_pengeluaran_bku, 0);
@@ -239,9 +252,14 @@ export const KwitansiManager: React.FC<KwitansiManagerProps> = ({
       {isSettingsOpen && (
         <div className="bg-slate-50 border border-slate-300 rounded-xl p-5 shadow-inner no-print animate-in fade-in duration-200">
           <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
-            <div className="flex items-center gap-2 font-bold text-xs text-slate-800 uppercase tracking-wider">
+            <div className="flex flex-wrap items-center gap-2 font-bold text-xs text-slate-800 uppercase tracking-wider">
               <SlidersHorizontal className="w-4 h-4 text-indigo-600" />
-              Pengaturan Penandatangan, Tempat, & Format Kertas
+              Pengaturan Penandatangan, Tempat, &amp; Format Kertas
+              {activePejabat.monthNumber && (
+                <span className="text-[10px] normal-case font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                  Pejabat Aktif Bulan {MONTH_NAMES_ID[activePejabat.monthNumber - 1]}: {activePejabat.kepalaSekolah || '-'} / {activePejabat.bendahara || '-'}
+                </span>
+              )}
             </div>
             <button
               onClick={() => setIsSettingsOpen(false)}
@@ -409,6 +427,7 @@ export const KwitansiManager: React.FC<KwitansiManagerProps> = ({
                 customTanggalCetak={customTanggal}
                 paperSize={paperSize}
                 density={densityMode}
+                activeMonthIndex={activeMonthIndex}
               />
             </div>
           </div>
@@ -450,6 +469,7 @@ export const KwitansiManager: React.FC<KwitansiManagerProps> = ({
                 customTanggalCetak={customTanggal}
                 paperSize={paperSize}
                 density={densityMode}
+                activeMonthIndex={activeMonthIndex}
               />
             </div>
           ))}

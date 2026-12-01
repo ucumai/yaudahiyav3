@@ -1,6 +1,7 @@
 import React from 'react';
 import { SchoolMetadata, PrintPreviewSettings } from '../../types';
 import { formatNomorSuratKedinasan, parseTanggalBAST } from '../../utils/logistikUtils';
+import { resolvePejabatForMonth } from '../../utils/pejabatHelper';
 import { KopSuratResmi } from '../common/KopSuratResmi';
 
 export interface DokumenBarangItem {
@@ -86,6 +87,7 @@ interface DokumenTripartitGuruProps {
   kotaKecamatan?: string;
   hideHeaderOnScreen?: boolean;
   printSettings?: PrintPreviewSettings;
+  activeMonthIndex?: number;
 }
 
 export const DokumenTripartitGuru: React.FC<DokumenTripartitGuruProps> = ({
@@ -99,10 +101,12 @@ export const DokumenTripartitGuru: React.FC<DokumenTripartitGuruProps> = ({
   namaPengurusBarang,
   nipPengurusBarang,
   kotaKecamatan = 'Bogor',
-  printSettings = DEFAULT_PRINT_SETTINGS
+  printSettings = DEFAULT_PRINT_SETTINGS,
+  activeMonthIndex
 }) => {
   const npsn = metadata.npsn || '20200235';
   const bastInfo = parseTanggalBAST(tglBA);
+  const pejabat = resolvePejabatForMonth(metadata, tglBA || tglVerif || tglMinta, activeMonthIndex);
 
   const noSuratPermintaanFormatted = formatNomorSuratKedinasan(guruData.noPermintaan, npsn);
   const noSuratVerifikasiFormatted = formatNomorSuratKedinasan(guruData.noVerifikasi, npsn);
@@ -477,8 +481,8 @@ export const DokumenTripartitGuru: React.FC<DokumenTripartitGuruProps> = ({
               <p className="text-black text-[11px] print:text-[9.5pt]">Kepala Sekolah</p>
               {/* Ruang Tanda Tangan & Stempel yang Diperluas */}
               <div className="signature-space" style={{ height: `${actualSignatureHeight}px` }}></div>
-              <p className="font-bold text-black underline">{metadata.kepalaSekolah}</p>
-              <p className="text-[10px] print:text-[9pt] text-black font-mono">NIP. {metadata.nipKepalaSekolah}</p>
+              <p className="font-bold text-black underline">{pejabat.kepalaSekolah}</p>
+              <p className="text-[10px] print:text-[9pt] text-black font-mono">NIP. {pejabat.nipKepalaSekolah}</p>
             </div>
 
             <div className="text-left">
