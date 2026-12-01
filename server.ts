@@ -1,12 +1,15 @@
 import express from 'express';
 import path from 'path';
+import fs from 'fs';
+import { execSync } from 'child_process';
 import { createServer as createViteServer } from 'vite';
 import dotenv from 'dotenv';
+import { GoogleGenAI, Type } from '@google/genai';
 
 dotenv.config();
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
@@ -16,19 +19,23 @@ app.get('/api/health', (req, res) => {
   res.json({ status: 'ok' });
 });
 
-import fs from 'fs';
-import { execSync } from 'child_process';
-import { GoogleGenAI, Type } from '@google/genai';
-
-// Initialize Gemini API client (server-side only)
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    },
-  },
-});
+// Lazy-initialize Gemini API client (server-side only, only when GEMINI_API_KEY is present)
+let cachedAiClient: GoogleGenAI | null = null;
+function getAiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+  if (!cachedAiClient) {
+    cachedAiClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedAiClient;
+}
 
 // Endpoint: Extract substantive text/material from PDF (including scanned/image/presentation slides)
 app.post('/api/gemini/extract-pdf-material', async (req, res) => {
@@ -94,7 +101,15 @@ app.post('/api/gemini/extract-pdf-material', async (req, res) => {
       });
     }
 
-    // Call Gemini (prefer fast gemini-3.1-flash-lite, fallback to gemini-3.8-flash)
+    const ai = getAiClient();
+    if (!ai) {
+      return res.status(200).json({
+        success: false,
+        error: 'Ekstraksi visual PDF AI belum aktif pada server ini.',
+      });
+    }
+
+    // Call Gemini (free-tier compatible: gemini-3.1-flash-lite, fallback to gemini-4-hydrogen)
     let extractedText = '';
     try {
       const resp = await ai.models.generateContent({
@@ -103,9 +118,9 @@ app.post('/api/gemini/extract-pdf-material', async (req, res) => {
       });
       extractedText = resp.text || '';
     } catch (apiErr: any) {
-      console.warn('gemini-3.1-flash-lite failed, falling back to gemini-3.8-flash:', apiErr?.message);
+      console.warn('gemini-3.1-flash-lite failed, falling back to gemini-4-hydrogen:', apiErr?.message);
       const resp = await ai.models.generateContent({
-        model: 'gemini-3.8-flash',
+        model: 'gemini-4-hydrogen',
         contents: parts,
       });
       extractedText = resp.text || '';
@@ -282,8 +297,9 @@ app.post('/api/gemini/generate-kombel-materi', async (req, res) => {
   const cleanSasaran = typeof sasaran === 'string' && sasaran.trim() ? sasaran.trim() : 'Dewan Guru dan Tenaga Kependidikan';
   const cleanFokus = typeof fokus === 'string' && fokus.trim() ? fokus.trim() : 'Kurikulum Merdeka & Pedagogik Terapan';
 
-  // If Gemini API is not configured, return high-quality synthesized response
-  if (!process.env.GEMINI_API_KEY) {
+  // If Gemini API is not configured, return high-quality synthesized response (zero billing)
+  const ai = getAiClient();
+  if (!ai) {
     const syn = synthesizeKombelMaterialAndNotula(cleanJudul, cleanFokus, cleanSasaran, cleanSekolah, cleanKepsek, cleanNarasumber, tanggal || '');
     return res.json({
       success: true,
@@ -316,65 +332,74 @@ Instruksi Output (WAJIB DIPENUHI):
 
   try {
     const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('AI request timeout')), 15000)
+      setTimeout(() => reject(new Error('AI request timeout')), 22000)
     );
 
-    const generatePromise = (async () => {
-      // Use gemini-3.8-flash for high quality generation
-      return await ai.models.generateContent({
-        model: 'gemini-3.8-flash',
-        contents: prompt,
-        config: {
-          systemInstruction:
-            'Anda adalah instruktur ahli dinas pendidikan dan fasilitator Komunitas Belajar (Kombel). Hasilkan materi pembinaan guru yang lengkap, kaya substansi akademis dan praktis, serta susun notula kedinasan yang formal dan berbobot. Pada notula.isiMateri, WAJIB tepat 1 paragraf narasi mengalir tanpa penomoran/numbering atau bullet points sama sekali.',
-          responseMimeType: 'application/json',
-          responseSchema: {
+    const schemaConfig = {
+      systemInstruction:
+        'Anda adalah instruktur ahli dinas pendidikan dan fasilitator Komunitas Belajar (Kombel). Hasilkan materi pembinaan guru yang lengkap, kaya substansi akademis dan praktis, serta susun notula kedinasan yang formal dan berbobot. Pada notula.isiMateri, WAJIB tepat 1 paragraf narasi mengalir tanpa penomoran/numbering atau bullet points sama sekali.',
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          judulResmi: {
+            type: Type.STRING,
+            description: 'Judul resmi materi kedinasan yang baku dan lengkap.',
+          },
+          deskripsi: {
+            type: Type.STRING,
+            description: 'Deskripsi singkat dan urgensi materi pembinaan.',
+          },
+          tujuan: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: 'Daftar butir tujuan pembinaan guru.',
+          },
+          materiLengkap: {
+            type: Type.STRING,
+            description: 'Naskah materi pembinaan lengkap terbagi dalam 5 bab terstruktur.',
+          },
+          ringkasanMateri: {
+            type: Type.STRING,
+            description: 'Ringkasan singkat substansi materi.',
+          },
+          notula: {
             type: Type.OBJECT,
             properties: {
-              judulResmi: {
+              pembukaan: {
                 type: Type.STRING,
-                description: 'Judul resmi materi kedinasan yang baku dan lengkap.',
+                description: 'Teks pembukaan resmi notula rapat kedinasan.',
               },
-              deskripsi: {
+              isiMateri: {
                 type: Type.STRING,
-                description: 'Deskripsi singkat dan urgensi materi pembinaan.',
+                description: 'Uraian pokok materi dalam tepat 1 paragraf narasi tanpa numbering atau bullet points.',
               },
-              tujuan: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: 'Daftar butir tujuan pembinaan guru.',
-              },
-              materiLengkap: {
+              penutup: {
                 type: Type.STRING,
-                description: 'Naskah materi pembinaan lengkap terbagi dalam 5 bab terstruktur.',
-              },
-              ringkasanMateri: {
-                type: Type.STRING,
-                description: 'Ringkasan singkat substansi materi.',
-              },
-              notula: {
-                type: Type.OBJECT,
-                properties: {
-                  pembukaan: {
-                    type: Type.STRING,
-                    description: 'Teks pembukaan resmi notula rapat kedinasan.',
-                  },
-                  isiMateri: {
-                    type: Type.STRING,
-                    description: 'Uraian pokok materi dalam tepat 1 paragraf narasi tanpa numbering atau bullet points.',
-                  },
-                  penutup: {
-                    type: Type.STRING,
-                    description: 'Kesimpulan dan rencana tindak lanjut (RTL) penutup notula.',
-                  },
-                },
-                required: ['pembukaan', 'isiMateri', 'penutup'],
+                description: 'Kesimpulan dan rencana tindak lanjut (RTL) penutup notula.',
               },
             },
-            required: ['judulResmi', 'deskripsi', 'tujuan', 'materiLengkap', 'ringkasanMateri', 'notula'],
+            required: ['pembukaan', 'isiMateri', 'penutup'],
           },
         },
-      });
+        required: ['judulResmi', 'deskripsi', 'tujuan', 'materiLengkap', 'ringkasanMateri', 'notula'],
+      },
+    };
+
+    const generatePromise = (async () => {
+      try {
+        return await ai.models.generateContent({
+          model: 'gemini-3.1-flash-lite',
+          contents: prompt,
+          config: schemaConfig,
+        });
+      } catch (e) {
+        return await ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: prompt,
+          config: schemaConfig,
+        });
+      }
     })();
 
     const response: any = await Promise.race([generatePromise, timeoutPromise]);
@@ -442,8 +467,9 @@ app.post('/api/gemini/generate-notula', async (req, res) => {
     ? namaSekolah.trim()
     : 'Satuan Pendidikan';
 
-  // If no Gemini API key configured, use synthesizer directly
-  if (!process.env.GEMINI_API_KEY) {
+  // If no Gemini API key configured, use synthesizer directly (zero billing)
+  const ai = getAiClient();
+  if (!ai) {
     const syn = synthesizeNotulaFromMaterial(substantive, cleanKegiatan, cleanMateri, cleanAgenda, cleanSekolah);
     return res.json({
       success: true,
@@ -473,68 +499,45 @@ Gunakan bahasa Indonesia baku, formal, berbobot, dan mencerminkan administrasi S
 
   try {
     const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('AI request timeout')), 10000)
+      setTimeout(() => reject(new Error('AI request timeout')), 15000)
     );
 
+    const notulaSchemaConfig = {
+      systemInstruction:
+        'Anda adalah sekretaris dinas pendidikan dan fasilitator Komunitas Belajar (Kombel) bersertifikat. Hasilkan dokumen notula rapat kedinasan Indonesia yang formal, berbobot, dan sesuai tata naskah dinas pendidikan. Khusus pada isiMateri, WAJIB tepat 1 paragraf narasi mengalir tanpa penomoran/numbering atau bullet points sama sekali.',
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          pembukaan: {
+            type: Type.STRING,
+            description: 'Teks pembukaan resmi notula rapat kedinasan.',
+          },
+          isiMateri: {
+            type: Type.STRING,
+            description: 'Uraian pokok materi dan dinamika rapat dalam tepat 1 paragraf narasi tanpa numbering atau bullet points.',
+          },
+          penutup: {
+            type: Type.STRING,
+            description: 'Kesimpulan dan rencana tindak lanjut (RTL) penutup notula.',
+          },
+        },
+        required: ['pembukaan', 'isiMateri', 'penutup'],
+      },
+    };
+
     const generatePromise = (async () => {
-      // Try gemini-3.1-flash-lite first for lightning speed & low latency
       try {
-        const resp = await ai.models.generateContent({
+        return await ai.models.generateContent({
           model: 'gemini-3.1-flash-lite',
           contents: prompt,
-          config: {
-            systemInstruction:
-              'Anda adalah sekretaris dinas pendidikan dan fasilitator Komunitas Belajar (Kombel) bersertifikat. Hasilkan dokumen notula rapat kedinasan Indonesia yang formal, berbobot, dan sesuai tata naskah dinas pendidikan. Khusus pada isiMateri, WAJIB tepat 1 paragraf narasi mengalir tanpa penomoran/numbering atau bullet points sama sekali.',
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                pembukaan: {
-                  type: Type.STRING,
-                  description: 'Teks pembukaan resmi notula rapat kedinasan.',
-                },
-                isiMateri: {
-                  type: Type.STRING,
-                  description: 'Uraian pokok materi dan dinamika rapat dalam tepat 1 paragraf narasi tanpa numbering atau bullet points.',
-                },
-                penutup: {
-                  type: Type.STRING,
-                  description: 'Kesimpulan dan rencana tindak lanjut (RTL) penutup notula.',
-                },
-              },
-              required: ['pembukaan', 'isiMateri', 'penutup'],
-            },
-          },
+          config: notulaSchemaConfig,
         });
-        return resp;
       } catch (e) {
-        // Fallback to gemini-3.8-flash
         return await ai.models.generateContent({
-          model: 'gemini-3.8-flash',
+          model: 'gemini-4-hydrogen',
           contents: prompt,
-          config: {
-            systemInstruction:
-              'Anda adalah sekretaris dinas pendidikan dan fasilitator Komunitas Belajar (Kombel) bersertifikat. Hasilkan dokumen notula rapat kedinasan Indonesia yang formal, berbobot, dan sesuai tata naskah dinas pendidikan. Khusus pada isiMateri, WAJIB tepat 1 paragraf narasi mengalir tanpa penomoran/numbering atau bullet points sama sekali.',
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                pembukaan: {
-                  type: Type.STRING,
-                  description: 'Teks pembukaan resmi notula rapat kedinasan.',
-                },
-                isiMateri: {
-                  type: Type.STRING,
-                  description: 'Uraian pokok materi dan dinamika rapat dalam tepat 1 paragraf narasi tanpa numbering atau bullet points.',
-                },
-                penutup: {
-                  type: Type.STRING,
-                  description: 'Kesimpulan dan rencana tindak lanjut (RTL) penutup notula.',
-                },
-              },
-              required: ['pembukaan', 'isiMateri', 'penutup'],
-            },
-          },
+          config: notulaSchemaConfig,
         });
       }
     })();
@@ -563,8 +566,12 @@ Gunakan bahasa Indonesia baku, formal, berbobot, dan mencerminkan administrasi S
 });
 
 async function startServer() {
-  // Vite middleware for development
-  if (process.env.NODE_ENV !== 'production') {
+  const isBundledProduction =
+    process.env.NODE_ENV === 'production' ||
+    Boolean(process.argv[1] && process.argv[1].endsWith('server.cjs'));
+
+  // Vite middleware for development; static dist serving for production/deploy
+  if (!isBundledProduction) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

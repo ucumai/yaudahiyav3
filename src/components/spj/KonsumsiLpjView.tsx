@@ -14,6 +14,14 @@ import {
 import { useSchool } from '../../context/SchoolContext';
 import { readLS, writeLS } from '../../lib/schoolStorage';
 import {
+  postJsonSafely,
+  synthesizeKombelMaterialAndNotulaLocal,
+  synthesizeNotulaFromMaterialLocal,
+  formatSingleParagraphNoNumberingLocal,
+  KombelMateriResponse,
+  KombelNotulaResponse
+} from '../../utils/kombelSynthesizer';
+import {
   Calendar,
   Printer,
   RotateCcw,
@@ -866,20 +874,19 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
             reader.readAsDataURL(file);
           });
 
-          const resp = await fetch('/api/gemini/extract-pdf-material', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
+          const apiResp = await postJsonSafely<{ success?: boolean; text?: string; error?: string }>(
+            '/api/gemini/extract-pdf-material',
+            {
               fileBase64: base64Data,
               fileName: file.name
-            })
-          });
+            },
+            25000
+          );
 
-          const resJson = await resp.json();
-          if (resp.ok && resJson.success && resJson.text) {
-            extractedSubstance = resJson.text.trim();
+          if (apiResp.ok && apiResp.data?.success && apiResp.data.text) {
+            extractedSubstance = apiResp.data.text.trim();
           } else {
-            console.warn('AI OCR PDF gagal:', resJson?.error);
+            console.warn('AI OCR PDF tidak tersedia atau gagal:', apiResp.error);
           }
         }
 
@@ -1012,54 +1019,66 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
     });
 
     try {
-      const response = await fetch('/api/gemini/generate-notula', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const apiResp = await postJsonSafely<KombelNotulaResponse>(
+        '/api/gemini/generate-notula',
+        {
           materialText: substantive || materi.trim(),
           kegiatan,
           materi,
           agenda: agendaRapat,
           namaSekolah: metadata.namaSekolah
-        })
-      });
+        },
+        18000
+      );
 
-      const data = await response.json();
-      if (response.ok && data.success) {
-        if (data.isEmpty) {
-          // KOSONGKAN sesuai instruksi user jika materi kosong/tidak terbaca
-          setNPembukaan('');
-          setNIsi('');
-          setNPenutup('');
-          setAiStatus({
-            type: 'error',
-            message: data.message || 'Tidak ada materi yang terbaca. Kolom Pembukaan, Isi, dan Penutup dikosongkan.'
-          });
-        } else {
-          // ATURAN USER: Isi penyampaian materi dibuat 1 paragraf saja, JANGAN ADA NUMBERING
-          const cleanIsi = formatSingleParagraphNoNumbering(data.isiMateri || '');
-          setNPembukaan(data.pembukaan || '');
-          setNIsi(cleanIsi);
-          setNPenutup(data.penutup || '');
+      const resolvedData: KombelNotulaResponse =
+        apiResp.ok && apiResp.data?.success
+          ? apiResp.data
+          : synthesizeNotulaFromMaterialLocal({
+              materialText: substantive || materi.trim(),
+              kegiatan,
+              materi,
+              namaSekolah: metadata.namaSekolah
+            });
 
-          setAiStatus({
-            type: 'success',
-            message: sourceName
-              ? `✨ Berkas "${sourceName}" terbaca! Pembukaan, Isi Penyampaian Materi (1 paragraf narasi tanpa numbering), dan Penutup terisi otomatis.`
-              : '✨ Notula resmi berhasil disusun! Isi penyampaian materi dibuat 1 paragraf narasi tanpa numbering.'
-          });
-        }
-      } else {
+      if (resolvedData.isEmpty) {
+        setNPembukaan('');
+        setNIsi('');
+        setNPenutup('');
         setAiStatus({
           type: 'error',
-          message: data.error || 'Terjadi kendala saat menyusun notula otomatis.'
+          message:
+            resolvedData.message ||
+            'Tidak ada materi yang terbaca. Kolom Pembukaan, Isi, dan Penutup dikosongkan.'
+        });
+      } else {
+        const cleanIsi = formatSingleParagraphNoNumberingLocal(resolvedData.isiMateri || '');
+        setNPembukaan(resolvedData.pembukaan || '');
+        setNIsi(cleanIsi);
+        setNPenutup(resolvedData.penutup || '');
+
+        setAiStatus({
+          type: 'success',
+          message: sourceName
+            ? `✨ Berkas "${sourceName}" terbaca! Pembukaan, Isi Penyampaian Materi (1 paragraf narasi tanpa numbering), dan Penutup terisi otomatis.`
+            : '✨ Notula resmi berhasil disusun! Isi penyampaian materi dibuat 1 paragraf narasi tanpa numbering.'
         });
       }
     } catch (err: any) {
-      console.error('AI notula request error:', err);
+      console.warn('Fallback penyusun notula lokal digunakan:', err);
+      const localRes = synthesizeNotulaFromMaterialLocal({
+        materialText: substantive || materi.trim(),
+        kegiatan,
+        materi,
+        namaSekolah: metadata.namaSekolah
+      });
+      setNPembukaan(localRes.pembukaan);
+      setNIsi(formatSingleParagraphNoNumberingLocal(localRes.isiMateri));
+      setNPenutup(localRes.penutup);
       setAiStatus({
-        type: 'error',
-        message: 'Gagal menghubungi server pembuat notula AI. Silakan coba kembali.'
+        type: 'success',
+        message:
+          '✨ Notula resmi berhasil disusun secara otomatis (mode lokal tanpa kuota server)!'
       });
     } finally {
       setIsGeneratingAi(false);
@@ -1098,11 +1117,63 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
       message: `Sedang menyusun materi pembinaan 5 bab & notula resmi kedinasan dari topik "${rawJudul}" via AI...`
     });
 
+    const applyGeneratedMateriResult = (resJson: KombelMateriResponse) => {
+      const cleanJudul = resJson.judulResmi || rawJudul;
+      const cleanIsi = formatSingleParagraphNoNumberingLocal(resJson.notula?.isiMateri || '');
+
+      setGeneratedMateriData({
+        judulResmi: cleanJudul,
+        deskripsi: resJson.deskripsi || '',
+        tujuan:
+          Array.isArray(resJson.tujuan) && resJson.tujuan.length > 0
+            ? resJson.tujuan
+            : [
+                'Memperdalam pemahaman konseptual dan implementatif pendidik mengenai topik pembinaan.',
+                'Merumuskan strategi pembelajaran yang adaptif bagi peserta didik di kelas.',
+                'Membangun budaya kolaborasi antarguru melalui berbagi praktik baik (best practices).'
+              ],
+        materiLengkap: resJson.materiLengkap || '',
+        ringkasanMateri: resJson.ringkasanMateri || ''
+      });
+
+      // Sinkronisasi otomatis ke seluruh form dokumen
+      setMateri(cleanJudul);
+      setKegiatan(
+        cleanJudul.toLowerCase().startsWith('pekan') ? cleanJudul : `Pekan Pembinaan: ${cleanJudul}`
+      );
+      setAgendaRapat(cleanJudul);
+      setNPembukaan(resJson.notula?.pembukaan || '');
+      setNIsi(cleanIsi);
+      setNPenutup(resJson.notula?.penutup || '');
+      setPdfTxt(resJson.materiLengkap || '');
+
+      // Update susunan acara pada sesi materi
+      setAcaraList((prevList) =>
+        prevList.map((ac) => {
+          if (ac.agenda.toLowerCase().includes('materi')) {
+            return {
+              ...ac,
+              agenda: `Penyampaian Materi : ${cleanJudul}`,
+              narasumber: aiNarasumberInput || ac.narasumber
+            };
+          }
+          return ac;
+        })
+      );
+
+      // Buka tab Materi agar pengguna langsung melihat hasil modul yang digenerate
+      setCurrentDocTab('materi');
+
+      setMateriStatus({
+        type: 'success',
+        message: `✨ Materi pembinaan "${cleanJudul}" dan Notula resmi berhasil disusun! Modul materi dapat langsung diunduh (.DOC) atau dicetak.`
+      });
+    };
+
     try {
-      const resp = await fetch('/api/gemini/generate-kombel-materi', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const apiResp = await postJsonSafely<KombelMateriResponse>(
+        '/api/gemini/generate-kombel-materi',
+        {
           judul: rawJudul,
           fokus: aiFokusInput,
           sasaran: aiSasaranInput,
@@ -1112,68 +1183,35 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
           tanggal: tanggal,
           waktu: waktu,
           tempat: tempat
-        })
-      });
+        },
+        24000
+      );
 
-      const resJson = await resp.json();
-      if (resp.ok && resJson.success) {
-        const cleanJudul = resJson.judulResmi || rawJudul;
-        const cleanIsi = formatSingleParagraphNoNumbering(resJson.notula?.isiMateri || '');
-
-        setGeneratedMateriData({
-          judulResmi: cleanJudul,
-          deskripsi: resJson.deskripsi || '',
-          tujuan: Array.isArray(resJson.tujuan) && resJson.tujuan.length > 0 ? resJson.tujuan : [
-            'Memperdalam pemahaman konseptual dan implementatif pendidik mengenai topik pembinaan.',
-            'Merumuskan strategi pembelajaran yang adaptif bagi peserta didik di kelas.',
-            'Membangun budaya kolaborasi antarguru melalui berbagi praktik baik (best practices).'
-          ],
-          materiLengkap: resJson.materiLengkap || '',
-          ringkasanMateri: resJson.ringkasanMateri || ''
-        });
-
-        // Sinkronisasi otomatis ke seluruh form dokumen
-        setMateri(cleanJudul);
-        setKegiatan(cleanJudul.toLowerCase().startsWith('pekan') ? cleanJudul : `Pekan Pembinaan: ${cleanJudul}`);
-        setAgendaRapat(cleanJudul);
-        setNPembukaan(resJson.notula?.pembukaan || '');
-        setNIsi(cleanIsi);
-        setNPenutup(resJson.notula?.penutup || '');
-        setPdfTxt(resJson.materiLengkap || '');
-
-        // Update susunan acara pada sesi materi
-        setAcaraList((prevList) =>
-          prevList.map((ac) => {
-            if (ac.agenda.toLowerCase().includes('materi')) {
-              return {
-                ...ac,
-                agenda: `Penyampaian Materi : ${cleanJudul}`,
-                narasumber: aiNarasumberInput || ac.narasumber
-              };
-            }
-            return ac;
-          })
-        );
-
-        // Buka tab Materi agar pengguna langsung melihat hasil modul yang digenerate
-        setCurrentDocTab('materi');
-
-        setMateriStatus({
-          type: 'success',
-          message: `✨ Materi pembinaan "${cleanJudul}" dan Notula resmi berhasil digenerate! Modul materi dapat langsung diunduh (.DOC) atau dicetak.`
-        });
+      if (apiResp.ok && apiResp.data?.success) {
+        applyGeneratedMateriResult(apiResp.data);
       } else {
-        setMateriStatus({
-          type: 'error',
-          message: resJson.error || 'Terjadi kendala saat menyusun materi via AI.'
+        // Fallback otomatis lokal (gratis/zero-billing & aman di deploy statis maupun saat server sibuk)
+        const localFallback = synthesizeKombelMaterialAndNotulaLocal({
+          judulInput: rawJudul,
+          fokus: aiFokusInput,
+          sasaran: aiSasaranInput,
+          namaSekolah: metadata.namaSekolah,
+          namaKepsek: kepsek,
+          narasumber: aiNarasumberInput || notulen
         });
+        applyGeneratedMateriResult(localFallback);
       }
     } catch (err: any) {
-      console.error('Error generating kombel materi:', err);
-      setMateriStatus({
-        type: 'error',
-        message: 'Gagal terhubung dengan server generator AI. Silakan coba kembali.'
+      console.warn('Menggunakan penyusun materi lokal (server tidak terjangkau):', err);
+      const localFallback = synthesizeKombelMaterialAndNotulaLocal({
+        judulInput: rawJudul,
+        fokus: aiFokusInput,
+        sasaran: aiSasaranInput,
+        namaSekolah: metadata.namaSekolah,
+        namaKepsek: kepsek,
+        narasumber: aiNarasumberInput || notulen
       });
+      applyGeneratedMateriResult(localFallback);
     } finally {
       setIsGeneratingMateri(false);
     }
