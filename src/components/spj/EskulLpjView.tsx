@@ -4050,7 +4050,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                 {/* Tanda Tangan Gambar 1 */}
                 <div className="grid grid-cols-2 gap-8 text-xs pt-4 text-black">
                   <div>
-                    <p>Setuju dibayar, ....................................</p>
+                    <p>Setuju dibayar,</p>
                     <p className="font-bold">Kepala Sekolah</p>
                     <div className="h-16"></div>
                     <p className="font-bold underline">{metadata.kepalaSekolah || 'MAHBUBILLAH, S.Pd'}</p>

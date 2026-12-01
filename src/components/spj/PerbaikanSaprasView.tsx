@@ -4,6 +4,7 @@ import {
   SchoolMetadata,
   PerbaikanRABItem,
   PerbaikanSaprasConfig,
+  PerbaikanFotoItem,
   MonthlyArchive,
   MonthPerbaikanData,
   TukangPerbaikanItem,
@@ -45,6 +46,8 @@ import {
   HelpCircle,
   Clock,
   ArrowRight,
+  ArrowUp,
+  ArrowDown,
   ChevronDown,
   ChevronUp,
   Database,
@@ -58,7 +61,10 @@ import {
   ListFilter,
   Tag,
   X,
-  Check
+  Check,
+  Camera,
+  Upload,
+  Image as ImageIcon
 } from 'lucide-react';
 
 interface PerbaikanSaprasViewProps {
@@ -107,6 +113,99 @@ function dateToSpelledOut(dateStr: string): { hari: string; tanggalEjaan: string
   const tahunEjaan = thn === 2025 ? 'Dua Ribu Dua Puluh Lima' : thn === 2026 ? 'Dua Ribu Dua Puluh Enam' : String(thn);
 
   return { hari, tanggalEjaan, bulan: bln, tahunEjaan };
+}
+
+const MAX_PERBAIKAN_FOTO_BYTES = 48000; // ~48 KB per foto agar banyak foto aman di 1 dokumen Firestore (maks 1 MB)
+const MAX_PERBAIKAN_STORE_BYTES = 850000; // Batas aman total seluruh bulan perbaikan di Firestore
+
+async function compressPerbaikanPhoto(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error(`File "${file.name}" bukan format gambar yang didukung.`);
+  }
+  if (file.size > 12 * 1024 * 1024) {
+    throw new Error(`Ukuran file "${file.name}" terlalu besar (maksimal 12 MB sebelum kompresi).`);
+  }
+
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(`Gagal membaca file "${file.name}".`));
+    reader.onload = (evt) => {
+      const img = new Image();
+      img.onerror = () => reject(new Error(`File "${file.name}" tidak dapat dimuat sebagai gambar.`));
+      img.onload = () => {
+        const renderCompressed = (maxDim: number, quality: number): string | null => {
+          const canvas = document.createElement('canvas');
+          let width = img.width || 800;
+          let height = img.height || 600;
+
+          if (width > height) {
+            if (width > maxDim) {
+              height = Math.max(1, Math.round((height * maxDim) / width));
+              width = maxDim;
+            }
+          } else {
+            if (height > maxDim) {
+              width = Math.max(1, Math.round((width * maxDim) / height));
+              height = maxDim;
+            }
+          }
+
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return null;
+
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, width, height);
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, 0, 0, width, height);
+
+          return canvas.toDataURL('image/jpeg', quality);
+        };
+
+        let maxDim = 760;
+        let quality = 0.72;
+        let result = renderCompressed(maxDim, quality);
+        let attempt = 0;
+
+        while (result && result.length > MAX_PERBAIKAN_FOTO_BYTES && attempt < 7) {
+          attempt++;
+          maxDim = Math.max(360, Math.round(maxDim * 0.82));
+          quality = Math.max(0.32, Number((quality - 0.08).toFixed(2)));
+          result = renderCompressed(maxDim, quality);
+        }
+
+        if (!result) {
+          reject(new Error(`Gagal memproses gambar "${file.name}".`));
+          return;
+        }
+        resolve(result);
+      };
+      img.src = String(evt.target?.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function getNormalizedFotoList(
+  list?: PerbaikanFotoItem[],
+  legacyUrl?: string,
+  legacyPrefix: string = 'Dokumentasi fisik'
+): PerbaikanFotoItem[] {
+  if (Array.isArray(list)) {
+    return list.filter((item) => item && typeof item.dataUrl === 'string' && item.dataUrl.length > 0);
+  }
+  if (typeof legacyUrl === 'string' && legacyUrl.trim().length > 0) {
+    return [
+      {
+        id: `legacy-${legacyPrefix.toLowerCase().replace(/\s+/g, '-')}`,
+        dataUrl: legacyUrl,
+        caption: legacyPrefix
+      }
+    ];
+  }
+  return [];
 }
 
 /**
@@ -191,6 +290,8 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
   const [showConfigPanel, setShowConfigPanel] = useState<boolean>(true);
   const [isAiGenerating, setIsAiGenerating] = useState<boolean>(false);
   const [aiSuccessMessage, setAiSuccessMessage] = useState<string | null>(null);
+  const [isUploadingFoto, setIsUploadingFoto] = useState<boolean>(false);
+  const [fotoUploadError, setFotoUploadError] = useState<string | null>(null);
 
   // Month Selection State (Pilihan Bulan Aktif 1 - 12)
   const [selectedMonthIndex, setSelectedMonthIndex] = useState<number>(() => {
@@ -1237,6 +1338,175 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
     });
   };
 
+  // Normalized Dynamic Foto Dokumentasi Fisik (Sebelum & Pelaksanaan/Finishing)
+  const fotoSebelumItems = useMemo(
+    () =>
+      getNormalizedFotoList(
+        config.fotoSebelumList,
+        config.fotoSebelum,
+        `Kondisi awal fisik ${config.temaPerbaikan.toLowerCase()} sebelum renovasi`
+      ),
+    [config.fotoSebelumList, config.fotoSebelum, config.temaPerbaikan]
+  );
+
+  const fotoProsesItems = useMemo(
+    () =>
+      getNormalizedFotoList(
+        config.fotoProsesList,
+        config.fotoProses,
+        'Proses pelaksanaan perbaikan & finishing fisik'
+      ),
+    [config.fotoProsesList, config.fotoProses]
+  );
+
+  const handleUploadPerbaikanFotos = async (
+    category: 'sebelum' | 'proses',
+    files: FileList | null,
+    replaceIndex?: number
+  ) => {
+    if (readOnly || !files || files.length === 0) return;
+    setFotoUploadError(null);
+    setIsUploadingFoto(true);
+
+    try {
+      const fileArr = Array.from(files);
+      const targetFiles = replaceIndex !== undefined ? fileArr.slice(0, 1) : fileArr;
+      const compressedUrls: string[] = [];
+
+      for (const file of targetFiles) {
+        const compressed = await compressPerbaikanPhoto(file);
+        compressedUrls.push(compressed);
+      }
+
+      const currentList = category === 'sebelum' ? fotoSebelumItems : fotoProsesItems;
+      const defaultCaptionBase =
+        category === 'sebelum'
+          ? `Kondisi awal fisik ${config.temaPerbaikan.toLowerCase()} sebelum perbaikan`
+          : 'Pelaksanaan perbaikan & finishing fisik';
+
+      const newItems: PerbaikanFotoItem[] = compressedUrls.map((dataUrl, i) => ({
+        id: `foto-${category}-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+        dataUrl,
+        caption:
+          replaceIndex !== undefined
+            ? currentList[replaceIndex]?.caption || `${defaultCaptionBase} (${replaceIndex + 1})`
+            : `${defaultCaptionBase} (${currentList.length + i + 1})`
+      }));
+
+      let updatedList: PerbaikanFotoItem[];
+      if (replaceIndex !== undefined && currentList[replaceIndex]) {
+        updatedList = currentList.map((item, idx) =>
+          idx === replaceIndex ? { ...newItems[0], id: item.id, caption: item.caption || newItems[0].caption } : item
+        );
+      } else {
+        updatedList = [...currentList, ...newItems];
+      }
+
+      // Guard ukuran total dokumen Firestore (maks ~850 KB aman)
+      const projectedConfig: PerbaikanSaprasConfig = {
+        ...config,
+        ...(category === 'sebelum'
+          ? { fotoSebelumList: updatedList, fotoSebelum: undefined }
+          : { fotoProsesList: updatedList, fotoProses: undefined })
+      };
+      const projectedKegiatanList = kegiatanList.map((k) =>
+        k.id === activeKegiatanId ? { ...k, config: projectedConfig, rabItems } : k
+      );
+      const projectedStore = {
+        ...perbaikanStore,
+        [selectedMonthIndex]: {
+          ...(perbaikanStore[selectedMonthIndex] || {
+            monthIndex: selectedMonthIndex,
+            monthName: currentMonthName,
+            totalAnggaran: 0,
+            updatedAt: new Date().toISOString()
+          }),
+          config: projectedConfig,
+          rabItems,
+          kegiatanList: projectedKegiatanList,
+          activeKegiatanId
+        }
+      };
+
+      const estimatedBytes = new Blob([JSON.stringify(projectedStore)]).size;
+      if (estimatedBytes > MAX_PERBAIKAN_STORE_BYTES) {
+        setFotoUploadError(
+          `Kapasitas penyimpanan cloud dokumen Perbaikan penuh (${Math.round(
+            estimatedBytes / 1024
+          )} KB / batas 850 KB). Hapus beberapa foto lama atau kurangi jumlah foto agar tetap dapat disimpan ke Firebase.`
+        );
+        return;
+      }
+
+      setConfig((prev) => ({
+        ...prev,
+        ...(category === 'sebelum'
+          ? { fotoSebelumList: updatedList, fotoSebelum: undefined }
+          : { fotoProsesList: updatedList, fotoProses: undefined })
+      }));
+
+      setAiSuccessMessage(
+        replaceIndex !== undefined
+          ? `Foto ${category === 'sebelum' ? 'Sebelum' : 'Pelaksanaan/Finishing'} berhasil diganti.`
+          : `${newItems.length} foto ${category === 'sebelum' ? 'Sebelum' : 'Pelaksanaan/Finishing'} berhasil ditambahkan.`
+      );
+      setTimeout(() => setAiSuccessMessage(null), 3500);
+    } catch (err: any) {
+      setFotoUploadError(err?.message || 'Gagal mengunggah foto dokumentasi.');
+    } finally {
+      setIsUploadingFoto(false);
+    }
+  };
+
+  const handleUpdatePerbaikanFotoCaption = (
+    category: 'sebelum' | 'proses',
+    index: number,
+    caption: string
+  ) => {
+    if (readOnly) return;
+    const baseList = category === 'sebelum' ? fotoSebelumItems : fotoProsesItems;
+    const updatedList = baseList.map((item, idx) => (idx === index ? { ...item, caption } : item));
+    setConfig((prev) => ({
+      ...prev,
+      ...(category === 'sebelum'
+        ? { fotoSebelumList: updatedList, fotoSebelum: undefined }
+        : { fotoProsesList: updatedList, fotoProses: undefined })
+    }));
+  };
+
+  const handleDeletePerbaikanFoto = (category: 'sebelum' | 'proses', index: number) => {
+    if (readOnly) return;
+    const baseList = category === 'sebelum' ? fotoSebelumItems : fotoProsesItems;
+    const updatedList = baseList.filter((_, idx) => idx !== index);
+    setFotoUploadError(null);
+    setConfig((prev) => ({
+      ...prev,
+      ...(category === 'sebelum'
+        ? { fotoSebelumList: updatedList, fotoSebelum: undefined }
+        : { fotoProsesList: updatedList, fotoProses: undefined })
+    }));
+  };
+
+  const handleMovePerbaikanFoto = (
+    category: 'sebelum' | 'proses',
+    index: number,
+    direction: -1 | 1
+  ) => {
+    if (readOnly) return;
+    const baseList = [...(category === 'sebelum' ? fotoSebelumItems : fotoProsesItems)];
+    const targetIdx = index + direction;
+    if (targetIdx < 0 || targetIdx >= baseList.length) return;
+    const temp = baseList[index];
+    baseList[index] = baseList[targetIdx];
+    baseList[targetIdx] = temp;
+    setConfig((prev) => ({
+      ...prev,
+      ...(category === 'sebelum'
+        ? { fotoSebelumList: baseList, fotoSebelum: undefined }
+        : { fotoProsesList: baseList, fotoProses: undefined })
+    }));
+  };
+
   // Handler for adding material item in standard RAB table
   const handleAddRabItem = () => {
     if (readOnly) return;
@@ -2201,6 +2471,340 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
             </div>
           </div>
 
+          {/* Section Dokumentasi Foto Fisik (Dinamis Multi-Foto: Sebelum & Pelaksanaan/Finishing) */}
+          <div className="space-y-4 pt-4 border-t border-slate-200">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                  <Camera className="w-4 h-4 text-amber-600" />
+                  Dokumentasi Foto Fisik Pemeliharaan (Halaman 12 Proposal)
+                </h4>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Tambahkan beberapa foto kondisi sebelum perbaikan dan beberapa foto saat pelaksanaan atau finishing. Foto dikompresi otomatis agar ringan dicetak dan tersinkron ke Firebase.
+                </p>
+              </div>
+              {isUploadingFoto && (
+                <span className="text-xs font-semibold text-amber-700 flex items-center gap-1.5">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  Memproses &amp; mengompresi foto...
+                </span>
+              )}
+            </div>
+
+            {fotoUploadError && (
+              <div className="bg-rose-50 border border-rose-200 text-rose-800 px-3.5 py-2.5 rounded-xl text-xs flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span>{fotoUploadError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFotoUploadError(null)}
+                  className="text-rose-500 hover:text-rose-700 cursor-pointer shrink-0"
+                  title="Tutup peringatan"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              {/* Kolom 1: Foto Kondisi Sebelum Perbaikan */}
+              <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/70 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h5 className="text-xs font-bold text-slate-900">
+                      Foto Sebelum Perbaikan (0%)
+                    </h5>
+                    <p className="text-[11px] text-slate-500">
+                      {fotoSebelumItems.length} foto terpasang
+                    </p>
+                  </div>
+                  <label
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold text-white flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                      readOnly || isUploadingFoto
+                        ? 'bg-slate-400 cursor-not-allowed opacity-60'
+                        : 'bg-amber-600 hover:bg-amber-700 cursor-pointer shadow-xs'
+                    }`}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Tambah Foto Sebelum</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      disabled={readOnly || isUploadingFoto}
+                      onChange={(e) => {
+                        handleUploadPerbaikanFotos('sebelum', e.target.files);
+                        e.target.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {fotoSebelumItems.length === 0 ? (
+                  <label
+                    className={`border border-dashed border-slate-300 rounded-xl p-6 flex flex-col items-center justify-center text-center bg-white transition-colors ${
+                      readOnly || isUploadingFoto
+                        ? 'cursor-not-allowed opacity-60'
+                        : 'hover:border-amber-400 hover:bg-amber-50/40 cursor-pointer'
+                    }`}
+                  >
+                    <ImageIcon className="w-8 h-8 text-slate-400 mb-2" />
+                    <span className="text-xs font-semibold text-slate-700">
+                      Belum ada foto sebelum perbaikan
+                    </span>
+                    <span className="text-[11px] text-slate-500 mt-0.5">
+                      Klik di sini untuk memilih 1 atau beberapa foto sekaligus
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      disabled={readOnly || isUploadingFoto}
+                      onChange={(e) => {
+                        handleUploadPerbaikanFotos('sebelum', e.target.files);
+                        e.target.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                ) : (
+                  <div className="space-y-2.5">
+                    {fotoSebelumItems.map((foto, idx) => (
+                      <div
+                        key={foto.id}
+                        className="bg-white border border-slate-200 rounded-xl p-2.5 flex items-start gap-3"
+                      >
+                        <div className="w-24 h-16 rounded-lg bg-slate-100 border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center">
+                          <img
+                            src={foto.dataUrl}
+                            alt={foto.caption || `Foto Sebelum ${idx + 1}`}
+                            className="w-full h-full object-cover"
+                            referrerPolicy="no-referrer"
+                          />
+                        </div>
+                        <div className="flex-1 min-w-0 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-slate-600">
+                              Foto Sebelum #{idx + 1}
+                            </span>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={readOnly || idx === 0}
+                                onClick={() => handleMovePerbaikanFoto('sebelum', idx, -1)}
+                                className="p-1 rounded text-slate-500 hover:text-slate-800 hover:bg-slate-100 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                                title="Geser ke atas"
+                              >
+                                <ArrowUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={readOnly || idx === fotoSebelumItems.length - 1}
+                                onClick={() => handleMovePerbaikanFoto('sebelum', idx, 1)}
+                                className="p-1 rounded text-slate-500 hover:text-slate-800 hover:bg-slate-100 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                                title="Geser ke bawah"
+                              >
+                                <ArrowDown className="w-3.5 h-3.5" />
+                              </button>
+                              <label
+                                className={`px-2 py-1 rounded text-[11px] font-semibold border border-slate-200 text-slate-700 flex items-center gap-1 ${
+                                  readOnly || isUploadingFoto
+                                    ? 'opacity-40 cursor-not-allowed'
+                                    : 'hover:bg-slate-100 cursor-pointer'
+                                }`}
+                                title="Ganti foto ini"
+                              >
+                                <Upload className="w-3 h-3" />
+                                <span>Ganti</span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  disabled={readOnly || isUploadingFoto}
+                                  onChange={(e) => {
+                                    handleUploadPerbaikanFotos('sebelum', e.target.files, idx);
+                                    e.target.value = '';
+                                  }}
+                                  className="hidden"
+                                />
+                              </label>
+                              <button
+                                type="button"
+                                disabled={readOnly}
+                                onClick={() => handleDeletePerbaikanFoto('sebelum', idx)}
+                                className="p-1 rounded text-rose-500 hover:text-rose-700 hover:bg-rose-50 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                title="Hapus foto"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                          <input
+                            type="text"
+                            disabled={readOnly}
+                            value={foto.caption || ''}
+                            onChange={(e) => handleUpdatePerbaikanFotoCaption('sebelum', idx, e.target.value)}
+                            placeholder="Keterangan foto (misal: Kondisi atap bocor sebelum perbaikan)"
+                            className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs text-slate-800 focus:ring-1 focus:ring-amber-500 focus:outline-none disabled:bg-slate-50"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Kolom 2: Foto Pelaksanaan / Finishing */}
+              <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/70 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h5 className="text-xs font-bold text-slate-900">
+                      Foto Pelaksanaan / Finishing (Proses &amp; 100%)
+                    </h5>
+                    <p className="text-[11px] text-slate-500">
+                      {fotoProsesItems.length} foto terpasang
+                    </p>
+                  </div>
+                  <label
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold text-white flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                      readOnly || isUploadingFoto
+                        ? 'bg-slate-400 cursor-not-allowed opacity-60'
+                        : 'bg-blue-600 hover:bg-blue-700 cursor-pointer shadow-xs'
+                    }`}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Tambah Foto Pelaksanaan</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      disabled={readOnly || isUploadingFoto}
+                      onChange={(e) => {
+                        handleUploadPerbaikanFotos('proses', e.target.files);
+                        e.target.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {fotoProsesItems.length === 0 ? (
+                  <label
+                    className={`border border-dashed border-slate-300 rounded-xl p-6 flex flex-col items-center justify-center text-center bg-white transition-colors ${
+                      readOnly || isUploadingFoto
+                        ? 'cursor-not-allowed opacity-60'
+                        : 'hover:border-blue-400 hover:bg-blue-50/40 cursor-pointer'
+                    }`}
+                  >
+                    <Hammer className="w-8 h-8 text-slate-400 mb-2" />
+                    <span className="text-xs font-semibold text-slate-700">
+                      Belum ada foto pelaksanaan / finishing
+                    </span>
+                    <span className="text-[11px] text-slate-500 mt-0.5">
+                      Klik di sini untuk memilih 1 atau beberapa foto sekaligus
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      disabled={readOnly || isUploadingFoto}
+                      onChange={(e) => {
+                        handleUploadPerbaikanFotos('proses', e.target.files);
+                        e.target.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                ) : (
+                  <div className="space-y-2.5">
+                    {fotoProsesItems.map((foto, idx) => (
+                      <div
+                        key={foto.id}
+                        className="bg-white border border-slate-200 rounded-xl p-2.5 flex items-start gap-3"
+                      >
+                        <div className="w-24 h-16 rounded-lg bg-slate-100 border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center">
+                          <img
+                            src={foto.dataUrl}
+                            alt={foto.caption || `Foto Pelaksanaan ${idx + 1}`}
+                            className="w-full h-full object-cover"
+                            referrerPolicy="no-referrer"
+                          />
+                        </div>
+                        <div className="flex-1 min-w-0 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-slate-600">
+                              Foto Pelaksanaan #{idx + 1}
+                            </span>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={readOnly || idx === 0}
+                                onClick={() => handleMovePerbaikanFoto('proses', idx, -1)}
+                                className="p-1 rounded text-slate-500 hover:text-slate-800 hover:bg-slate-100 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                                title="Geser ke atas"
+                              >
+                                <ArrowUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={readOnly || idx === fotoProsesItems.length - 1}
+                                onClick={() => handleMovePerbaikanFoto('proses', idx, 1)}
+                                className="p-1 rounded text-slate-500 hover:text-slate-800 hover:bg-slate-100 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                                title="Geser ke bawah"
+                              >
+                                <ArrowDown className="w-3.5 h-3.5" />
+                              </button>
+                              <label
+                                className={`px-2 py-1 rounded text-[11px] font-semibold border border-slate-200 text-slate-700 flex items-center gap-1 ${
+                                  readOnly || isUploadingFoto
+                                    ? 'opacity-40 cursor-not-allowed'
+                                    : 'hover:bg-slate-100 cursor-pointer'
+                                }`}
+                                title="Ganti foto ini"
+                              >
+                                <Upload className="w-3 h-3" />
+                                <span>Ganti</span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  disabled={readOnly || isUploadingFoto}
+                                  onChange={(e) => {
+                                    handleUploadPerbaikanFotos('proses', e.target.files, idx);
+                                    e.target.value = '';
+                                  }}
+                                  className="hidden"
+                                />
+                              </label>
+                              <button
+                                type="button"
+                                disabled={readOnly}
+                                onClick={() => handleDeletePerbaikanFoto('proses', idx)}
+                                className="p-1 rounded text-rose-500 hover:text-rose-700 hover:bg-rose-50 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                title="Hapus foto"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                          <input
+                            type="text"
+                            disabled={readOnly}
+                            value={foto.caption || ''}
+                            onChange={(e) => handleUpdatePerbaikanFotoCaption('proses', idx, e.target.value)}
+                            placeholder="Keterangan foto (misal: Proses pemasangan & hasil finishing)"
+                            className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs text-slate-800 focus:ring-1 focus:ring-blue-500 focus:outline-none disabled:bg-slate-50"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
             {/* Action Bar: Simpan & Submit ke Firebase */}
             <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/90 dark:bg-slate-800/60 -mx-5 -mb-5 p-4 rounded-b-2xl">
               <div className="flex items-center gap-3">
@@ -2849,44 +3453,268 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
             {/* HALAMAN 12: FOTO GAPURA / DOKUMENTASI FISIK */}
             <div id="page-foto" className="bg-white p-8 sm:p-12 shadow-sm rounded-xl max-w-3xl mx-auto min-h-[1050px] flex flex-col justify-between print:shadow-none print:rounded-none print:m-0 print:p-0 print:min-h-screen">
               <div>
-                <div className="text-center mb-8">
+                <div className="text-center mb-6">
                   <h3 className="text-lg font-bold uppercase tracking-wider">
                     FOTO DOKUMENTASI FISIK {config.temaPerbaikan.toUpperCase()}
                   </h3>
                   <p className="text-xs text-slate-500 font-sans mt-1">{namaSekolah} &bull; {alamatLengkap}</p>
                 </div>
 
-                <div className="space-y-6">
-                  {/* Foto 1: Sebelum Perbaikan (0%) */}
-                  <div className="border border-slate-300 rounded-xl p-3 bg-slate-50">
-                    <div className="h-64 bg-slate-200 border border-slate-300 rounded-lg flex flex-col items-center justify-center relative overflow-hidden">
-                      <Building2 className="w-16 h-16 text-slate-400 mb-2" />
-                      <span className="text-xs font-bold text-slate-600 font-sans uppercase">
-                        Kondisi Fisik Sebelum Perbaikan (0%)
-                      </span>
-                      <span className="text-[10px] text-slate-500 font-sans mt-0.5">
-                        Tampak keretakan struktur dan material yang telah usang
-                      </span>
+                {/* Toolbar Aksi Cepat Upload Foto di Lembar Proposal (No Print) */}
+                {!readOnly && (
+                  <div className="mb-5 p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 font-sans no-print">
+                    <span className="text-xs text-slate-600 font-medium">
+                      Kelola foto dokumentasi langsung di sini atau melalui Form Parameter di atas.
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                          isUploadingFoto
+                            ? 'bg-slate-400 cursor-not-allowed'
+                            : 'bg-amber-600 hover:bg-amber-700 cursor-pointer'
+                        }`}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>+ Foto Sebelum ({fotoSebelumItems.length})</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          multiple
+                          disabled={isUploadingFoto}
+                          onChange={(e) => {
+                            handleUploadPerbaikanFotos('sebelum', e.target.files);
+                            e.target.value = '';
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+                      <label
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                          isUploadingFoto
+                            ? 'bg-slate-400 cursor-not-allowed'
+                            : 'bg-blue-600 hover:bg-blue-700 cursor-pointer'
+                        }`}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>+ Foto Pelaksanaan / Finishing ({fotoProsesItems.length})</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          multiple
+                          disabled={isUploadingFoto}
+                          onChange={(e) => {
+                            handleUploadPerbaikanFotos('proses', e.target.files);
+                            e.target.value = '';
+                          }}
+                          className="hidden"
+                        />
+                      </label>
                     </div>
-                    <p className="text-center text-xs font-semibold mt-2 font-sans text-slate-700">
-                      Foto 1: Kondisi awal fisik {config.temaPerbaikan.toLowerCase()} sebelum renovasi
-                    </p>
+                  </div>
+                )}
+
+                <div className="space-y-6">
+                  {/* Bagian 1: Sebelum Perbaikan (0%) */}
+                  <div className="space-y-3">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 font-sans border-b border-slate-300 pb-1">
+                      A. Kondisi Fisik Sebelum Perbaikan (0%)
+                    </h4>
+                    {fotoSebelumItems.length === 0 ? (
+                      <div className="border border-slate-300 rounded-xl p-3 bg-slate-50 print:bg-white">
+                        <div className="h-64 bg-slate-200 print:bg-slate-50 border border-slate-300 rounded-lg flex flex-col items-center justify-center relative overflow-hidden">
+                          <Building2 className="w-16 h-16 text-slate-400 mb-2" />
+                          <span className="text-xs font-bold text-slate-600 font-sans uppercase">
+                            Kondisi Fisik Sebelum Perbaikan (0%)
+                          </span>
+                          <span className="text-[10px] text-slate-500 font-sans mt-0.5">
+                            Tampak kondisi awal sarana prasarana sebelum dilaksanakan perbaikan
+                          </span>
+                          {!readOnly && (
+                            <label className="mt-3 px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold font-sans flex items-center gap-1.5 cursor-pointer shadow-xs no-print">
+                              <Upload className="w-3.5 h-3.5" />
+                              <span>Upload Foto Sebelum</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                multiple
+                                disabled={isUploadingFoto}
+                                onChange={(e) => {
+                                  handleUploadPerbaikanFotos('sebelum', e.target.files);
+                                  e.target.value = '';
+                                }}
+                                className="hidden"
+                              />
+                            </label>
+                          )}
+                        </div>
+                        <p className="text-center text-xs font-semibold mt-2 font-sans text-slate-700">
+                          Foto 1: Kondisi awal fisik {config.temaPerbaikan.toLowerCase()} sebelum renovasi
+                        </p>
+                      </div>
+                    ) : (
+                      <div
+                        className={`grid gap-4 ${
+                          fotoSebelumItems.length === 1
+                            ? 'grid-cols-1'
+                            : 'grid-cols-1 sm:grid-cols-2 print:grid-cols-2'
+                        }`}
+                      >
+                        {fotoSebelumItems.map((foto, idx) => (
+                          <div
+                            key={foto.id}
+                            className="border border-slate-300 rounded-xl p-2.5 bg-slate-50 print:bg-white break-inside-avoid print:break-inside-avoid"
+                          >
+                            <div
+                              className={`${
+                                fotoSebelumItems.length === 1 ? 'h-64' : 'h-48'
+                              } bg-white border border-slate-200 rounded-lg relative overflow-hidden flex items-center justify-center`}
+                            >
+                              <img
+                                src={foto.dataUrl}
+                                alt={foto.caption || `Foto Sebelum ${idx + 1}`}
+                                className="w-full h-full object-contain"
+                                referrerPolicy="no-referrer"
+                              />
+                              {!readOnly && (
+                                <div className="absolute top-2 right-2 flex items-center gap-1 no-print">
+                                  <label
+                                    className="px-2 py-1 rounded bg-slate-900/80 hover:bg-slate-900 text-white text-[10px] font-sans font-semibold flex items-center gap-1 cursor-pointer"
+                                    title="Ganti foto ini"
+                                  >
+                                    <Upload className="w-3 h-3" />
+                                    <span>Ganti</span>
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      disabled={isUploadingFoto}
+                                      onChange={(e) => {
+                                        handleUploadPerbaikanFotos('sebelum', e.target.files, idx);
+                                        e.target.value = '';
+                                      }}
+                                      className="hidden"
+                                    />
+                                  </label>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeletePerbaikanFoto('sebelum', idx)}
+                                    className="p-1 rounded bg-rose-600/90 hover:bg-rose-700 text-white cursor-pointer"
+                                    title="Hapus foto ini"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                            <p className="text-center text-xs font-semibold mt-2 font-sans text-slate-700">
+                              Foto {idx + 1}:{' '}
+                              {foto.caption?.trim() ||
+                                `Kondisi awal fisik ${config.temaPerbaikan.toLowerCase()} sebelum perbaikan`}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
-                  {/* Foto 2: Saat Pengerjaan / Setelah Perbaikan (100%) */}
-                  <div className="border border-slate-300 rounded-xl p-3 bg-slate-50">
-                    <div className="h-64 bg-slate-200 border border-slate-300 rounded-lg flex flex-col items-center justify-center relative overflow-hidden">
-                      <Hammer className="w-16 h-16 text-slate-400 mb-2" />
-                      <span className="text-xs font-bold text-slate-600 font-sans uppercase">
-                        Pelaksanaan Perbaikan &amp; Finishing Fisik
-                      </span>
-                      <span className="text-[10px] text-slate-500 font-sans mt-0.5">
-                        Pekerjaan pembongkaran, pergantian material, dan pengecatan
-                      </span>
-                    </div>
-                    <p className="text-center text-xs font-semibold mt-2 font-sans text-slate-700">
-                      Foto 2: Proses pengerjaan oleh tim teknis dan tukang bangunan
-                    </p>
+                  {/* Bagian 2: Saat Pengerjaan / Setelah Perbaikan (Finishing) */}
+                  <div className="space-y-3">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 font-sans border-b border-slate-300 pb-1">
+                      B. Pelaksanaan Perbaikan &amp; Finishing Fisik
+                    </h4>
+                    {fotoProsesItems.length === 0 ? (
+                      <div className="border border-slate-300 rounded-xl p-3 bg-slate-50 print:bg-white">
+                        <div className="h-64 bg-slate-200 print:bg-slate-50 border border-slate-300 rounded-lg flex flex-col items-center justify-center relative overflow-hidden">
+                          <Hammer className="w-16 h-16 text-slate-400 mb-2" />
+                          <span className="text-xs font-bold text-slate-600 font-sans uppercase">
+                            Pelaksanaan Perbaikan &amp; Finishing Fisik
+                          </span>
+                          <span className="text-[10px] text-slate-500 font-sans mt-0.5">
+                            Pekerjaan pembongkaran, pergantian material, pengecatan, dan hasil akhir
+                          </span>
+                          {!readOnly && (
+                            <label className="mt-3 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold font-sans flex items-center gap-1.5 cursor-pointer shadow-xs no-print">
+                              <Upload className="w-3.5 h-3.5" />
+                              <span>Upload Foto Pelaksanaan / Finishing</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                multiple
+                                disabled={isUploadingFoto}
+                                onChange={(e) => {
+                                  handleUploadPerbaikanFotos('proses', e.target.files);
+                                  e.target.value = '';
+                                }}
+                                className="hidden"
+                              />
+                            </label>
+                          )}
+                        </div>
+                        <p className="text-center text-xs font-semibold mt-2 font-sans text-slate-700">
+                          Foto {Math.max(1, fotoSebelumItems.length) + 1}: Proses pengerjaan dan hasil finishing oleh tim pelaksana
+                        </p>
+                      </div>
+                    ) : (
+                      <div
+                        className={`grid gap-4 ${
+                          fotoProsesItems.length === 1
+                            ? 'grid-cols-1'
+                            : 'grid-cols-1 sm:grid-cols-2 print:grid-cols-2'
+                        }`}
+                      >
+                        {fotoProsesItems.map((foto, idx) => (
+                          <div
+                            key={foto.id}
+                            className="border border-slate-300 rounded-xl p-2.5 bg-slate-50 print:bg-white break-inside-avoid print:break-inside-avoid"
+                          >
+                            <div
+                              className={`${
+                                fotoProsesItems.length === 1 ? 'h-64' : 'h-48'
+                              } bg-white border border-slate-200 rounded-lg relative overflow-hidden flex items-center justify-center`}
+                            >
+                              <img
+                                src={foto.dataUrl}
+                                alt={foto.caption || `Foto Pelaksanaan ${idx + 1}`}
+                                className="w-full h-full object-contain"
+                                referrerPolicy="no-referrer"
+                              />
+                              {!readOnly && (
+                                <div className="absolute top-2 right-2 flex items-center gap-1 no-print">
+                                  <label
+                                    className="px-2 py-1 rounded bg-slate-900/80 hover:bg-slate-900 text-white text-[10px] font-sans font-semibold flex items-center gap-1 cursor-pointer"
+                                    title="Ganti foto ini"
+                                  >
+                                    <Upload className="w-3 h-3" />
+                                    <span>Ganti</span>
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      disabled={isUploadingFoto}
+                                      onChange={(e) => {
+                                        handleUploadPerbaikanFotos('proses', e.target.files, idx);
+                                        e.target.value = '';
+                                      }}
+                                      className="hidden"
+                                    />
+                                  </label>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeletePerbaikanFoto('proses', idx)}
+                                    className="p-1 rounded bg-rose-600/90 hover:bg-rose-700 text-white cursor-pointer"
+                                    title="Hapus foto ini"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                            <p className="text-center text-xs font-semibold mt-2 font-sans text-slate-700">
+                              Foto {Math.max(1, fotoSebelumItems.length) + idx + 1}:{' '}
+                              {foto.caption?.trim() || 'Proses pengerjaan dan finishing fisik'}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>

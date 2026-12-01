@@ -72,6 +72,12 @@ export const PrintConfigToolbar: React.FC<PrintConfigToolbarProps> = ({
     `;
   }, [settings, onSettingsChange]);
 
+  useEffect(() => {
+    return () => {
+      document.getElementById('dynamic-print-config-style')?.remove();
+    };
+  }, []);
+
   const handleReset = () => {
     setSettings(DEFAULT_SETTINGS);
   };

@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { TransaksiBKU, SchoolMetadata, MasterGuru, MonthlyArchive } from '../../types';
 import { MONTH_NAMES_ID } from '../../utils/monthArchiveUtils';
 import { KopSuratResmi } from '../common/KopSuratResmi';
+import { PrintConfigToolbar } from '../common/PrintConfigToolbar';
 import { extractSpatialDataFromPDF } from '../../utils/pdfPrecisionParser';
 import {
   saveKombelRecordToFirestore,
@@ -1196,7 +1197,8 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
         <title>${title}</title>
         <style>
           @page { size: 21cm 29.7cm; margin: 2cm 2cm 2cm 2cm; mso-page-orientation: portrait; }
-          body { font-family: 'Times New Roman', Times, serif; font-size: 11pt; line-height: 1.45; color: #000; }
+          * { box-sizing: border-box; }
+          body { font-family: 'Times New Roman', Times, serif; font-size: 11pt; line-height: 1.45; color: #000; margin: 0; padding: 0; word-wrap: break-word; overflow-wrap: break-word; }
           .kop-header { text-align: center; border-bottom: 3px double #000; padding-bottom: 8px; margin-bottom: 16px; }
           .kop-pemerintah { font-size: 11pt; text-transform: uppercase; font-weight: bold; margin: 0; }
           .kop-dinas { font-size: 12pt; text-transform: uppercase; font-weight: bold; margin: 0; }
@@ -1204,14 +1206,14 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
           .kop-alamat { font-size: 9pt; font-style: italic; margin: 0; }
           .doc-title { text-align: center; font-size: 13pt; font-weight: bold; text-transform: uppercase; margin: 16px 0 4px 0; }
           .doc-subtitle { text-align: center; font-size: 11.5pt; font-weight: bold; text-transform: uppercase; margin: 0 0 16px 0; color: #111; }
-          table.meta-table { width: 100%; border-collapse: collapse; margin-bottom: 16px; font-size: 10.5pt; }
-          table.meta-table td { padding: 3px 6px; vertical-align: top; }
+          table.meta-table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-bottom: 16px; font-size: 10.5pt; }
+          table.meta-table td { padding: 3px 6px; vertical-align: top; word-wrap: break-word; overflow-wrap: break-word; }
           .section-title { font-size: 11pt; font-weight: bold; text-transform: uppercase; border-bottom: 1px solid #000; padding-bottom: 2px; margin: 16px 0 8px 0; }
-          p { margin: 0 0 8px 0; text-align: justify; }
+          p { margin: 0 0 8px 0; text-align: justify; word-wrap: break-word; overflow-wrap: break-word; }
           ul, ol { margin: 0 0 10px 0; padding-left: 24px; }
-          li { margin-bottom: 4px; text-align: justify; }
-          .signature-table { width: 100%; margin-top: 40px; font-size: 11pt; }
-          .signature-table td { text-align: center; vertical-align: top; width: 50%; }
+          li { margin-bottom: 4px; text-align: justify; word-wrap: break-word; overflow-wrap: break-word; }
+          .signature-table { width: 100%; table-layout: fixed; margin-top: 40px; font-size: 11pt; }
+          .signature-table td { text-align: center; vertical-align: top; width: 50%; word-wrap: break-word; }
         </style>
       </head>
       <body>
@@ -1325,15 +1327,17 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
         <title>Notula - ${agendaTitle}</title>
         <style>
           @page { size: 21cm 29.7cm; margin: 2cm 2cm 2cm 2cm; mso-page-orientation: portrait; }
-          body { font-family: 'Times New Roman', Times, serif; font-size: 11pt; line-height: 1.45; color: #000; }
+          * { box-sizing: border-box; }
+          body { font-family: 'Times New Roman', Times, serif; font-size: 11pt; line-height: 1.45; color: #000; margin: 0; padding: 0; word-wrap: break-word; overflow-wrap: break-word; }
           .kop-header { text-align: center; border-bottom: 3px double #000; padding-bottom: 8px; margin-bottom: 16px; }
           .doc-title { text-align: center; font-size: 13pt; font-weight: bold; text-transform: uppercase; margin: 16px 0 16px 0; text-decoration: underline; }
-          table.meta-table { width: 100%; border-collapse: collapse; margin-bottom: 16px; font-size: 10.5pt; }
-          table.meta-table td { padding: 3px 6px; vertical-align: top; }
+          table.meta-table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-bottom: 16px; font-size: 10.5pt; }
+          table.meta-table td { padding: 3px 6px; vertical-align: top; word-wrap: break-word; overflow-wrap: break-word; }
           .section-title { font-size: 11pt; font-weight: bold; text-transform: uppercase; border-bottom: 1px solid #000; padding-bottom: 2px; margin: 16px 0 8px 0; }
-          p { margin: 0 0 8px 0; text-align: justify; }
-          .signature-table { width: 100%; margin-top: 40px; font-size: 11pt; }
-          .signature-table td { text-align: center; vertical-align: top; width: 50%; }
+          p { margin: 0 0 8px 0; text-align: justify; word-wrap: break-word; overflow-wrap: break-word; }
+          li { word-wrap: break-word; overflow-wrap: break-word; }
+          .signature-table { width: 100%; table-layout: fixed; margin-top: 40px; font-size: 11pt; }
+          .signature-table td { text-align: center; vertical-align: top; width: 50%; word-wrap: break-word; }
         </style>
       </head>
       <body>
@@ -1487,25 +1491,25 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
   // 1. Lembar Surat Undangan
   const renderDocSurat = () => {
     return (
-      <div className="paper-doc text-black font-sans text-[10.5pt] leading-normal">
+      <div className="paper-doc w-full max-w-full box-border break-words text-black font-sans text-[10.5pt] leading-normal">
         {renderKop()}
-        <div className="text-right pr-6 mb-3">
+        <div className="text-right mb-3">
           {kota}, {formatTglId(tglSurat) || <span className="bg-amber-100 text-red-700 px-1">……</span>}
         </div>
 
-        <table className="mb-4 text-[10.5pt]">
+        <table className="mb-4 text-[10.5pt] w-full">
           <tbody>
             <tr>
               <td className="w-24 align-top py-0.5">Nomor</td>
-              <td className="align-top py-0.5">: {nomor || <span className="bg-amber-100 text-red-700 px-1">……</span>}</td>
+              <td className="align-top py-0.5 break-words">: {nomor || <span className="bg-amber-100 text-red-700 px-1">……</span>}</td>
             </tr>
             <tr>
               <td className="align-top py-0.5">Lampiran</td>
-              <td className="align-top py-0.5">: {lampiran}</td>
+              <td className="align-top py-0.5 break-words">: {lampiran}</td>
             </tr>
             <tr>
               <td className="align-top py-0.5">Hal</td>
-              <td className="align-top py-0.5 font-bold">: {hal}</td>
+              <td className="align-top py-0.5 font-bold break-words">: {hal}</td>
             </tr>
           </tbody>
         </table>
@@ -1519,9 +1523,9 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
 
         <div className="mb-3">
           <p className="font-bold mb-1">Dasar :</p>
-          <ol className="list-decimal pl-6 space-y-1">
+          <ol className="list-decimal pl-6 space-y-1 break-words">
             {dasarLines.map((line, idx) => (
-              <li key={idx}>{line}</li>
+              <li key={idx} className="text-justify">{line}</li>
             ))}
           </ol>
         </div>
@@ -1530,38 +1534,38 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
           Maka akan dilaksanakan {kegiatan} Tahun Pelajaran {tp}. Sehubungan dengan itu kami meminta Bapak/Ibu untuk hadir pada kegiatan tersebut pada:
         </p>
 
-        <table className="ml-8 mb-4 text-[10.5pt]">
+        <table className="ml-6 mb-4 text-[10.5pt]">
           <tbody>
             <tr>
-              <td className="w-24 py-0.5 font-medium">Tanggal</td>
+              <td className="w-24 py-0.5 font-medium align-top">Tanggal</td>
               <td className="py-0.5">: {formatTglId(tanggal) || <span className="bg-amber-100 text-red-700 px-1">……</span>}</td>
             </tr>
             <tr>
-              <td className="py-0.5 font-medium">Waktu</td>
+              <td className="py-0.5 font-medium align-top">Waktu</td>
               <td className="py-0.5">: {waktu || <span className="bg-amber-100 text-red-700 px-1">……</span>}</td>
             </tr>
             <tr>
               <td className="py-0.5 align-top font-medium">Tempat</td>
-              <td className="py-0.5">: {tempat}<br /><span className="text-[9.5pt] text-slate-700">{alamatTempat}</span></td>
+              <td className="py-0.5 break-words">: {tempat}<br /><span className="text-[9.5pt] text-slate-700">{alamatTempat}</span></td>
             </tr>
           </tbody>
         </table>
 
-        <div className="ml-8 mb-4">
+        <div className="ml-6 mb-4">
           <p className="font-medium mb-1">Adapun kelengkapan yang harus dibawa adalah:</p>
-          <ol className="list-decimal pl-6 space-y-0.5">
+          <ol className="list-decimal pl-6 space-y-0.5 break-words">
             {bawaLines.map((line, idx) => (
               <li key={idx}>{line}</li>
             ))}
           </ol>
         </div>
 
-        <p className="ml-8 mb-8">
+        <p className="ml-6 mb-8">
           Demikian disampaikan untuk dilaksanakan dengan penuh tanggung jawab.
         </p>
 
         {/* Tanda Tangan */}
-        <div className="ml-auto w-64 text-center mt-6">
+        <div className="ml-auto w-64 text-center mt-6 break-inside-avoid print:break-inside-avoid">
           <p>Kepala Sekolah,</p>
           <div className="h-16"></div>
           <p className="font-bold underline">{kepsek}</p>
@@ -1575,21 +1579,21 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
   // 2. Lembar Susunan Acara
   const renderDocAcara = () => {
     return (
-      <div className="paper-doc text-black font-sans text-[10.5pt] leading-normal">
+      <div className="paper-doc w-full max-w-full box-border break-words text-black font-sans text-[10.5pt] leading-normal">
         {renderKop()}
-        <table className="mb-4 text-[10pt]">
+        <table className="mb-4 text-[10pt] w-full">
           <tbody>
             <tr>
-              <td className="w-24 py-0.5">Lampiran</td>
-              <td className="py-0.5">: Surat Undangan {kegiatan} Tahun Pelajaran {tp}</td>
+              <td className="w-24 py-0.5 align-top">Lampiran</td>
+              <td className="py-0.5 break-words">: Surat Undangan {kegiatan} Tahun Pelajaran {tp}</td>
             </tr>
             <tr>
-              <td className="py-0.5">Nomor</td>
-              <td className="py-0.5">: {nomor || <span className="bg-amber-100 text-red-700 px-1">……</span>}</td>
+              <td className="py-0.5 align-top">Nomor</td>
+              <td className="py-0.5 break-words">: {nomor || <span className="bg-amber-100 text-red-700 px-1">……</span>}</td>
             </tr>
             <tr>
-              <td className="py-0.5">Tanggal</td>
-              <td className="py-0.5">: {formatTglId(tglSurat) || <span className="bg-amber-100 text-red-700 px-1">……</span>}</td>
+              <td className="py-0.5 align-top">Tanggal</td>
+              <td className="py-0.5 break-words">: {formatTglId(tglSurat) || <span className="bg-amber-100 text-red-700 px-1">……</span>}</td>
             </tr>
           </tbody>
         </table>
@@ -1602,27 +1606,27 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
           </h3>
         </div>
 
-        <table className="w-full border-collapse border border-black text-[10pt] mb-6">
+        <table className="w-full table-fixed border-collapse border border-black text-[10pt] mb-6">
           <thead>
             <tr className="bg-slate-200">
-              <th className="border border-black p-2 text-center w-[25%] font-bold">Jam</th>
-              <th className="border border-black p-2 text-left font-bold">Agenda</th>
-              <th className="border border-black p-2 text-center w-[35%] font-bold">Pembicara / Narasumber</th>
+              <th className="border border-black p-2 text-center w-[22%] font-bold">Jam</th>
+              <th className="border border-black p-2 text-left w-[45%] font-bold">Agenda</th>
+              <th className="border border-black p-2 text-center w-[33%] font-bold">Pembicara / Narasumber</th>
             </tr>
           </thead>
           <tbody>
             {acaraList.map((item, idx) => (
               <tr key={idx}>
-                <td className="border border-black p-2 text-center font-mono text-[9.5pt]">{item.jam}</td>
-                <td className="border border-black p-2">{fillTemplate(item.agenda)}</td>
-                <td className="border border-black p-2 text-center font-medium">{item.narasumber}</td>
+                <td className="border border-black p-2 text-center font-mono text-[9pt] break-words">{item.jam}</td>
+                <td className="border border-black p-2 break-words">{fillTemplate(item.agenda)}</td>
+                <td className="border border-black p-2 text-center font-medium break-words">{item.narasumber}</td>
               </tr>
             ))}
           </tbody>
         </table>
 
         {/* Tanda Tangan */}
-        <div className="ml-auto w-64 text-center mt-8">
+        <div className="ml-auto w-64 text-center mt-8 break-inside-avoid print:break-inside-avoid">
           <p>Kepala Sekolah,</p>
           <div className="h-16"></div>
           <p className="font-bold underline">{kepsek}</p>
@@ -1636,7 +1640,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
   // 3. Lembar Daftar Hadir
   const renderDocHadir = () => {
     return (
-      <div className="paper-doc text-black font-sans text-[10pt] leading-normal">
+      <div className="paper-doc w-full max-w-full box-border break-words text-black font-sans text-[10pt] leading-normal">
         {renderKop()}
         <div className="text-center mb-4">
           <h3 className="font-bold text-[12pt] uppercase tracking-wide">DAFTAR HADIR</h3>
@@ -1646,32 +1650,32 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
           </p>
         </div>
 
-        <table className="mb-4 text-[9.5pt]">
+        <table className="mb-4 text-[9.5pt] w-full">
           <tbody>
             <tr>
-              <td className="w-36 py-0.5 font-medium">Tanggal</td>
-              <td className="py-0.5">: {formatTglId(tanggal) || <span className="bg-amber-100 text-red-700 px-1">……</span>}</td>
+              <td className="w-36 py-0.5 font-medium align-top">Tanggal</td>
+              <td className="py-0.5 break-words">: {formatTglId(tanggal) || <span className="bg-amber-100 text-red-700 px-1">……</span>}</td>
             </tr>
             <tr>
-              <td className="py-0.5 font-medium">Tempat</td>
-              <td className="py-0.5">: {tempat}</td>
+              <td className="py-0.5 font-medium align-top">Tempat</td>
+              <td className="py-0.5 break-words">: {tempat}</td>
             </tr>
             <tr>
-              <td className="py-0.5 font-medium">Agenda Pembahasan</td>
-              <td className="py-0.5">: {materi || <span className="bg-amber-100 text-red-700 px-1">……</span>}</td>
+              <td className="py-0.5 font-medium align-top">Agenda Pembahasan</td>
+              <td className="py-0.5 break-words">: {materi || <span className="bg-amber-100 text-red-700 px-1">……</span>}</td>
             </tr>
           </tbody>
         </table>
 
-        <table className="w-full border-collapse border border-black text-[9pt] mb-4">
+        <table className="w-full table-fixed border-collapse border border-black text-[8.5pt] mb-4">
           <thead>
             <tr className="bg-slate-200">
-              <th className="border border-black p-1 text-center w-7 font-bold">No</th>
-              <th className="border border-black p-1 text-left font-bold">Nama Pegawai</th>
-              <th className="border border-black p-1 text-center font-bold">NIP</th>
-              <th className="border border-black p-1 text-left font-bold">Pangkat, Gol</th>
-              <th className="border border-black p-1 text-left font-bold">Jabatan</th>
-              <th className="border border-black p-1 text-center w-28 font-bold">Tanda Tangan</th>
+              <th className="border border-black p-1 text-center w-[6%] font-bold">No</th>
+              <th className="border border-black p-1 text-left w-[24%] font-bold">Nama Pegawai</th>
+              <th className="border border-black p-1 text-center w-[21%] font-bold">NIP</th>
+              <th className="border border-black p-1 text-left w-[17%] font-bold">Pangkat, Gol</th>
+              <th className="border border-black p-1 text-left w-[15%] font-bold">Jabatan</th>
+              <th className="border border-black p-1 text-center w-[17%] font-bold">Tanda Tangan</th>
             </tr>
           </thead>
           <tbody>
@@ -1685,12 +1689,12 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
               pegawaiList.map((p, idx) => (
                 <tr key={idx} className="h-7">
                   <td className="border border-black p-1 text-center font-mono">{idx + 1}</td>
-                  <td className="border border-black p-1 font-bold">{p.nama}</td>
-                  <td className="border border-black p-1 text-center font-mono text-[8.5pt]">{p.nip}</td>
-                  <td className="border border-black p-1 text-[8.5pt]">{p.pangkat}</td>
-                  <td className="border border-black p-1 text-[8.5pt]">{p.jabatan}</td>
-                  <td className="border border-black p-1 text-left text-[8pt] text-slate-400 pl-2">
-                    {idx + 1}. ....................
+                  <td className="border border-black p-1 font-bold break-words">{p.nama}</td>
+                  <td className="border border-black p-1 text-center font-mono text-[8pt] break-all">{p.nip}</td>
+                  <td className="border border-black p-1 text-[8pt] break-words">{p.pangkat}</td>
+                  <td className="border border-black p-1 text-[8pt] break-words">{p.jabatan}</td>
+                  <td className="border border-black p-1 text-left text-[7.5pt] text-slate-400 pl-1.5">
+                    {idx + 1}. ............
                   </td>
                 </tr>
               ))
@@ -1699,7 +1703,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
         </table>
 
         {/* Tanda Tangan */}
-        <div className="ml-auto w-64 text-center mt-4">
+        <div className="ml-auto w-64 text-center mt-4 break-inside-avoid print:break-inside-avoid">
           <p>Kepala Sekolah,</p>
           <div className="h-12"></div>
           <p className="font-bold underline">{kepsek}</p>
@@ -1712,29 +1716,29 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
   // 4. Lembar Notula Pertemuan
   const renderDocNotula = () => {
     return (
-      <div className="paper-doc text-black font-sans text-[10pt] leading-normal">
+      <div className="paper-doc w-full max-w-full box-border break-words text-black font-sans text-[10pt] leading-normal">
         {renderKop()}
         <div className="text-center mb-3">
           <h3 className="font-bold text-[12pt] uppercase tracking-wide underline">NOTULA PERTEMUAN</h3>
         </div>
 
-        <p className="mb-2">
+        <p className="mb-2 break-words">
           <strong>Agenda Rapat :</strong> {agendaRapat || materi || <span className="bg-amber-100 text-red-700 px-1">……</span>}
         </p>
 
-        <table className="mb-3 text-[9.5pt]">
+        <table className="mb-3 text-[9.5pt] w-full">
           <tbody>
             <tr>
-              <td className="w-24 py-0.5">Tanggal</td>
-              <td className="py-0.5">: {formatTglId(tanggal) || <span className="bg-amber-100 text-red-700 px-1">……</span>}</td>
+              <td className="w-24 py-0.5 align-top">Tanggal</td>
+              <td className="py-0.5 break-words">: {formatTglId(tanggal) || <span className="bg-amber-100 text-red-700 px-1">……</span>}</td>
             </tr>
             <tr>
-              <td className="py-0.5">Waktu</td>
-              <td className="py-0.5">: {waktu || <span className="bg-amber-100 text-red-700 px-1">……</span>}</td>
+              <td className="py-0.5 align-top">Waktu</td>
+              <td className="py-0.5 break-words">: {waktu || <span className="bg-amber-100 text-red-700 px-1">……</span>}</td>
             </tr>
             <tr>
-              <td className="py-0.5">Tempat</td>
-              <td className="py-0.5">: {tempat}</td>
+              <td className="py-0.5 align-top">Tempat</td>
+              <td className="py-0.5 break-words">: {tempat}</td>
             </tr>
           </tbody>
         </table>
@@ -1748,12 +1752,12 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
             </p>
           ) : (
             <div className="grid grid-cols-2 gap-x-4 text-[8.5pt]">
-              <ol className="list-decimal pl-5 space-y-0.5">
+              <ol className="list-decimal pl-5 space-y-0.5 break-words">
                 {pegawaiList.slice(0, Math.ceil(pegawaiList.length / 2)).map((p, i) => (
                   <li key={i}>{p.nama}</li>
                 ))}
               </ol>
-              <ol className="list-decimal pl-5 space-y-0.5" start={Math.ceil(pegawaiList.length / 2) + 1}>
+              <ol className="list-decimal pl-5 space-y-0.5 break-words" start={Math.ceil(pegawaiList.length / 2) + 1}>
                 {pegawaiList.slice(Math.ceil(pegawaiList.length / 2)).map((p, i) => (
                   <li key={i}>{p.nama}</li>
                 ))}
@@ -1770,28 +1774,28 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
 
           <div className="pl-4">
             <p className="font-bold text-[9.5pt]">Pembukaan :</p>
-            <p className="text-justify text-[9.5pt] leading-relaxed mt-0.5 whitespace-pre-wrap">
+            <p className="text-justify text-[9.5pt] leading-relaxed mt-0.5 whitespace-pre-wrap break-words">
               {nPembukaan || <span className="bg-amber-100 text-red-700 px-1">isi pembukaan</span>}
             </p>
           </div>
 
           <div className="pl-4">
             <p className="font-bold text-[9.5pt]">Isi Penyampaian Materi :</p>
-            <p className="text-justify text-[9.5pt] leading-relaxed mt-0.5 whitespace-pre-wrap">
+            <p className="text-justify text-[9.5pt] leading-relaxed mt-0.5 whitespace-pre-wrap break-words">
               {nIsi || <span className="bg-amber-100 text-red-700 px-1">isi materi</span>}
             </p>
           </div>
 
           <div className="pl-4">
             <p className="font-bold text-[9.5pt]">Penutup :</p>
-            <p className="text-justify text-[9.5pt] leading-relaxed mt-0.5 whitespace-pre-wrap">
+            <p className="text-justify text-[9.5pt] leading-relaxed mt-0.5 whitespace-pre-wrap break-words">
               {nPenutup || <span className="bg-amber-100 text-red-700 px-1">penutup</span>}
             </p>
           </div>
         </div>
 
         {/* Tanda Tangan 2 Kolom */}
-        <div className="grid grid-cols-2 gap-4 text-center mt-6 text-[9.5pt]">
+        <div className="grid grid-cols-2 gap-4 text-center mt-6 text-[9.5pt] break-inside-avoid print:break-inside-avoid">
           <div>
             <p>Mengetahui</p>
             <p className="font-bold">Kepala Sekolah</p>
@@ -1824,7 +1828,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
     const narasumberName = aiNarasumberInput || (teachers.length > 0 ? teachers[0].nama : metadata.kepalaSekolah || 'Narasumber / Fasilitator');
 
     return (
-      <div className="paper-doc text-black font-sans text-[10pt] leading-normal relative">
+      <div className="paper-doc w-full max-w-full box-border break-words text-black font-sans text-[10pt] leading-normal relative">
         {/* Quick Toolbar khusus di Tab Materi - No Print */}
         <div className="no-print mb-4 p-3 bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-50 border border-emerald-200 rounded-xl flex flex-wrap items-center justify-between gap-2 shadow-2xs">
           <div className="flex items-center gap-2">
@@ -1861,7 +1865,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
           <h2 className="font-bold text-[12pt] uppercase tracking-wide">
             MATERI PEMBINAAN PEKANAN &amp; KOMUNITAS BELAJAR (KOMBEL)
           </h2>
-          <h3 className="font-bold text-[11pt] text-emerald-950 uppercase mt-0.5 tracking-tight">
+          <h3 className="font-bold text-[11pt] text-emerald-950 uppercase mt-0.5 tracking-tight break-words">
             {displayJudul}
           </h3>
           <p className="text-[9pt] text-slate-600 mt-1">
@@ -1871,23 +1875,23 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
 
         {/* Tabel Metadata Pertemuan */}
         <div className="bg-slate-50 border border-slate-300 rounded-lg p-3 mb-4 text-[9pt]">
-          <table className="w-full text-[9pt]">
+          <table className="w-full table-fixed text-[9pt]">
             <tbody>
               <tr>
-                <td className="w-28 py-0.5 font-semibold text-slate-700">Hari / Tanggal</td>
-                <td className="py-0.5">: {formatTglId(tanggal) || '-'}</td>
-                <td className="w-28 py-0.5 font-semibold text-slate-700">Waktu</td>
-                <td className="py-0.5">: {waktu}</td>
+                <td className="w-24 py-0.5 font-semibold text-slate-700 align-top">Hari / Tanggal</td>
+                <td className="py-0.5 break-words align-top">: {formatTglId(tanggal) || '-'}</td>
+                <td className="w-20 py-0.5 font-semibold text-slate-700 align-top">Waktu</td>
+                <td className="py-0.5 break-words align-top">: {waktu}</td>
               </tr>
               <tr>
-                <td className="py-0.5 font-semibold text-slate-700">Tempat</td>
-                <td className="py-0.5">: {tempat}</td>
-                <td className="py-0.5 font-semibold text-slate-700">Narasumber</td>
-                <td className="py-0.5 font-bold">: {narasumberName}</td>
+                <td className="py-0.5 font-semibold text-slate-700 align-top">Tempat</td>
+                <td className="py-0.5 break-words align-top">: {tempat}</td>
+                <td className="py-0.5 font-semibold text-slate-700 align-top">Narasumber</td>
+                <td className="py-0.5 font-bold break-words align-top">: {narasumberName}</td>
               </tr>
               <tr>
-                <td className="py-0.5 font-semibold text-slate-700">Sasaran</td>
-                <td className="py-0.5" colSpan={3}>: {aiSasaranInput || 'Seluruh Dewan Guru & Tenaga Kependidikan'}</td>
+                <td className="py-0.5 font-semibold text-slate-700 align-top">Sasaran</td>
+                <td className="py-0.5 break-words" colSpan={3}>: {aiSasaranInput || 'Seluruh Dewan Guru & Tenaga Kependidikan'}</td>
               </tr>
             </tbody>
           </table>
@@ -1898,7 +1902,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
           <p className="font-bold text-[9.5pt] uppercase text-slate-900 border-b border-black pb-0.5 mb-1.5">
             A. TUJUAN KEGIATAN &amp; INDIKATOR CAPAIAN
           </p>
-          <ul className="list-disc pl-5 space-y-1 text-[9pt] text-justify leading-relaxed">
+          <ul className="list-disc pl-5 space-y-1 text-[9pt] text-justify leading-relaxed break-words">
             {displayTujuan.map((t, idx) => (
               <li key={idx}>{t}</li>
             ))}
@@ -1912,7 +1916,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
           </p>
 
           {displayNaskah ? (
-            <div className="text-[9pt] leading-relaxed text-justify space-y-2 whitespace-pre-wrap font-sans">
+            <div className="text-[9pt] leading-relaxed text-justify space-y-2 whitespace-pre-wrap break-words font-sans">
               {displayNaskah}
             </div>
           ) : (
@@ -1923,7 +1927,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
         </div>
 
         {/* Tanda Tangan Dokumen Materi */}
-        <div className="grid grid-cols-2 gap-4 text-center mt-8 text-[9.5pt] pt-4 border-t border-slate-300">
+        <div className="grid grid-cols-2 gap-4 text-center mt-8 text-[9.5pt] pt-4 border-t border-slate-300 break-inside-avoid print:break-inside-avoid">
           <div>
             <p>Mengetahui,</p>
             <p className="font-bold">Kepala Satuan Pendidikan</p>
@@ -2058,6 +2062,12 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* 1b. Pengaturan Margin & Cetak A4 Resmi - No Print */}
+      <PrintConfigToolbar
+        title="Pengaturan Margin & Cetak LPJ Kombel"
+        defaultSettings={{ marginTop: 15, marginBottom: 15, marginLeft: 18, marginRight: 18 }}
+      />
 
       {/* 2. Selected Months Bar (Satu-satunya elemen yang dipertahankan sesuai permintaan user) - No Print */}
       {monthlyStore && onSelectMonthIndex && (
@@ -2280,7 +2290,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
       </div>
 
       {/* 3. Main Two-Column Layout (Form Input vs Live Stage) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start print:block">
         {/* Left Column: Form Input (Cols 1 to 5) - No Print */}
         <section className="lg:col-span-5 space-y-4 no-print lg:max-h-[calc(100vh-140px)] lg:overflow-y-auto pr-1">
           {/* KOTAK 1: PILIHAN 2 SKEMA PENGISIAN DOKUMEN & MATERI KOMBEL (Sesuai Coretan Gambar User) */}
@@ -3109,7 +3119,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
         </section>
 
         {/* Right Column: Stage / Live Paper Preview (Cols 6 to 12) */}
-        <section className="lg:col-span-7 space-y-4">
+        <section className="lg:col-span-7 space-y-4 print:w-full print:max-w-none print:m-0 print:p-0">
           {/* Tabs bar - No Print */}
           <div className="tabs flex flex-wrap gap-1.5 bg-white border border-slate-200 p-2 rounded-2xl shadow-2xs no-print">
             <button
@@ -3191,41 +3201,41 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
           </div>
 
           {/* Paper Stage Container */}
-          <div className="stage overflow-x-auto">
+          <div className="stage overflow-x-auto print:overflow-visible">
             {/* Tab: Analisis Form */}
             {currentDocTab === 'ana' && renderDocAnalisis()}
 
             {/* Tab: Surat Undangan */}
             {(currentDocTab === 'surat' || currentDocTab === 'all') && (
-              <div className="paper bg-white text-black p-8 sm:p-10 shadow-md border border-slate-300 rounded-xl mb-6 mx-auto max-w-[210mm] print:shadow-none print:border-none print:p-0 print:m-0 print:mb-0 print:page-break-after-always">
+              <div className="paper bg-white text-black p-8 sm:p-10 shadow-md border border-slate-300 rounded-xl mb-6 mx-auto w-full max-w-[210mm] print:max-w-none print:w-full print:shadow-none print:border-none print:rounded-none print:p-0 print:m-0 print:mb-0 print:page-break-after-always">
                 {renderDocSurat()}
               </div>
             )}
 
             {/* Tab: Susunan Acara */}
             {(currentDocTab === 'acara' || currentDocTab === 'all') && (
-              <div className="paper bg-white text-black p-8 sm:p-10 shadow-md border border-slate-300 rounded-xl mb-6 mx-auto max-w-[210mm] print:shadow-none print:border-none print:p-0 print:m-0 print:mb-0 print:page-break-after-always">
+              <div className="paper bg-white text-black p-8 sm:p-10 shadow-md border border-slate-300 rounded-xl mb-6 mx-auto w-full max-w-[210mm] print:max-w-none print:w-full print:shadow-none print:border-none print:rounded-none print:p-0 print:m-0 print:mb-0 print:page-break-after-always">
                 {renderDocAcara()}
               </div>
             )}
 
             {/* Tab: Daftar Hadir */}
             {(currentDocTab === 'hadir' || currentDocTab === 'all') && (
-              <div className="paper bg-white text-black p-8 sm:p-10 shadow-md border border-slate-300 rounded-xl mb-6 mx-auto max-w-[210mm] print:shadow-none print:border-none print:p-0 print:m-0 print:mb-0 print:page-break-after-always">
+              <div className="paper bg-white text-black p-8 sm:p-10 shadow-md border border-slate-300 rounded-xl mb-6 mx-auto w-full max-w-[210mm] print:max-w-none print:w-full print:shadow-none print:border-none print:rounded-none print:p-0 print:m-0 print:mb-0 print:page-break-after-always">
                 {renderDocHadir()}
               </div>
             )}
 
             {/* Tab: Notula Pertemuan */}
             {(currentDocTab === 'notula' || currentDocTab === 'all') && (
-              <div className={`paper bg-white text-black p-8 sm:p-10 shadow-md border border-slate-300 rounded-xl mb-6 mx-auto max-w-[210mm] print:shadow-none print:border-none print:p-0 print:m-0 print:mb-0 ${currentDocTab === 'all' ? 'print:page-break-after-always' : ''}`}>
+              <div className={`paper bg-white text-black p-8 sm:p-10 shadow-md border border-slate-300 rounded-xl mb-6 mx-auto w-full max-w-[210mm] print:max-w-none print:w-full print:shadow-none print:border-none print:rounded-none print:p-0 print:m-0 print:mb-0 ${currentDocTab === 'all' ? 'print:page-break-after-always' : ''}`}>
                 {renderDocNotula()}
               </div>
             )}
 
             {/* Tab: Materi Pembinaan & Modul Kombel */}
             {(currentDocTab === 'materi' || currentDocTab === 'all') && (
-              <div className="paper bg-white text-black p-8 sm:p-10 shadow-md border border-slate-300 rounded-xl mb-6 mx-auto max-w-[210mm] print:shadow-none print:border-none print:p-0 print:m-0 print:mb-0">
+              <div className="paper bg-white text-black p-8 sm:p-10 shadow-md border border-slate-300 rounded-xl mb-6 mx-auto w-full max-w-[210mm] print:max-w-none print:w-full print:shadow-none print:border-none print:rounded-none print:p-0 print:m-0 print:mb-0">
                 {renderDocMateri()}
               </div>
             )}

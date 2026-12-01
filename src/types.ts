@@ -453,6 +453,12 @@ export interface TukangPerbaikanItem {
   totalUpah?: number;
 }
 
+export interface PerbaikanFotoItem {
+  id: string;
+  dataUrl: string;
+  caption?: string;
+}
+
 export interface PerbaikanSaprasConfig {
   temaPerbaikan: string;
   tglMulai: string;
@@ -474,6 +480,8 @@ export interface PerbaikanSaprasConfig {
   bab3IdentifikasiMasalah: string[];
   fotoSebelum?: string;
   fotoProses?: string;
+  fotoSebelumList?: PerbaikanFotoItem[];
+  fotoProsesList?: PerbaikanFotoItem[];
   syncMode?: 'auto' | 'manual';
 }
 
