@@ -318,6 +318,7 @@ export const SpjManager: React.FC<SpjManagerProps> = ({
             metadata={metadata}
             eskulList={eskulList}
             teachers={teachers}
+            activeMonthIndex={activeMonthIndex}
           />
         )}
 

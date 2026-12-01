@@ -24,6 +24,21 @@ export interface RincianBarang {
   match_note?: string;
 }
 
+export interface TransaksiPenerimaItem {
+  id: string;
+  nama: string;
+  jabatan?: string;
+  nip?: string;
+  golongan?: string;
+  noRekening?: string;
+  bank?: string;
+  nominal?: number;
+  volume?: number;
+  satuan?: string;
+  tarif?: number;
+  sumber?: 'guru' | 'tukang' | 'pelatih' | 'manual';
+}
+
 export interface TransaksiBKU {
   id?: string;
   tanggal: string;
@@ -40,6 +55,9 @@ export interface TransaksiBKU {
   eskulNama?: string;
   pelatihId?: string;
   pelatihNama?: string;
+  // Korelasi Penerima Honor Guru / Upah Perbaikan
+  penerimaTagTipe?: 'guru' | 'tukang' | 'manual';
+  penerimaList?: TransaksiPenerimaItem[];
   // Cross-Month Smart Match indicators
   has_cross_month?: boolean;
   cross_month_source?: string;

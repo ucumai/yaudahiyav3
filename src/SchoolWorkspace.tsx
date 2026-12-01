@@ -1402,6 +1402,8 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
                   onUpdateData={handleUpdateData}
                   onDeleteAll={handleDeleteAll}
                   eskulList={eskulList}
+                  teachers={teachers}
+                  activeMonthIndex={activeMonthIndex}
                   onNavigateToEskul={(eskulId) => {
                     setSelectedSpjEskulId(eskulId);
                     setActiveSpjSubTab('lpj-eskul');
