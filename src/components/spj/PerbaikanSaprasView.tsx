@@ -2977,34 +2977,28 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
             <div id="page-cover" className="bg-white p-8 sm:p-12 shadow-sm rounded-xl max-w-3xl mx-auto min-h-[1050px] flex flex-col justify-between items-center text-center print:shadow-none print:rounded-none print:m-0 print:p-0 print:min-h-screen print:page-break-after-always">
               <div className="w-full pt-10">
                 <h1 className="text-3xl font-bold tracking-wider mb-3 uppercase">PROPOSAL</h1>
-                <h2 className="text-2xl font-bold uppercase tracking-wide text-slate-900 mb-12">
+                <h2 className="text-2xl font-bold uppercase tracking-wide text-slate-900">
                   {config.temaPerbaikan}
                 </h2>
+              </div>
 
-                {/* Logo Daerah / Lambang Sekolah dari Data Master */}
-                <div className="my-16 flex justify-center">
-                  {metadata.logoUrl ? (
-                    <div className="w-48 h-56 border-2 border-slate-800 rounded-2xl flex flex-col items-center justify-center p-4 bg-amber-50/40 relative shadow-inner overflow-hidden">
-                      <img
-                        src={metadata.logoUrl}
-                        alt="Logo Satuan Pendidikan"
-                        className="max-h-36 max-w-36 object-contain"
-                        referrerPolicy="no-referrer"
-                      />
-                      <span className="text-[11px] font-bold uppercase tracking-wider mt-3 text-slate-800 text-center font-serif">
-                        {namaSekolah}
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="w-48 h-56 border-2 border-slate-800 rounded-2xl flex flex-col items-center justify-center p-4 bg-amber-50/40 relative shadow-inner">
-                      <Building2 className="w-20 h-20 text-slate-700 stroke-[1.5]" />
-                      <span className="text-xs font-bold uppercase tracking-widest mt-4 text-slate-800 text-center">
-                        {kabKota.replace(/kabupaten|kota/gi, '').trim() || 'DINAS PENDIDIKAN'}
-                      </span>
-                      <span className="text-[10px] text-slate-500 font-sans mt-1">Lambang Satuan Pendidikan / Daerah</span>
-                    </div>
-                  )}
-                </div>
+              {/* Logo Daerah / Lambang Sekolah dari Data Master (Presisi Center, Tanpa Border) */}
+              <div className="w-full flex items-center justify-center my-8">
+                {metadata.logoUrl ? (
+                  <img
+                    src={metadata.logoUrl}
+                    alt="Logo Satuan Pendidikan"
+                    className="w-44 h-44 object-contain mx-auto block"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <div className="flex flex-col items-center justify-center">
+                    <Building2 className="w-24 h-24 text-slate-700 stroke-[1.5]" />
+                    <span className="text-xs font-bold uppercase tracking-widest mt-3 text-slate-800 text-center">
+                      {kabKota.replace(/kabupaten|kota/gi, '').trim() || 'DINAS PENDIDIKAN'}
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className="w-full pb-10">
