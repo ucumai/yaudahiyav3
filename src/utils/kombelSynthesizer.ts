@@ -24,11 +24,46 @@ export interface KombelNotulaResponse {
 }
 
 /**
+ * Membersihkan simbol Markdown (#, **, *, ---) pada naskah materi pembinaan
+ * agar tampilan pratinjau, cetak, dan ekspor Word bersih sesuai tata naskah dinas.
+ */
+export function sanitizeKombelMateriText(text: string): string {
+  if (!text) return '';
+  const cleanedLines = text
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .filter((line) => !/^\s*([-*_])\1{2,}\s*$/.test(line))
+    .map((line) => {
+      let l = line
+        // Hapus tanda heading Markdown (#, ##, ###, dst) di awal atau akhir baris
+        .replace(/^\s*#{1,6}\s*/g, '')
+        .replace(/\s+#{1,6}\s*$/g, '')
+        // Ubah bullet asterisk (* item) menjadi bullet rapi (• item) sebelum menghapus sisa *
+        .replace(/^(\s*)\*\s+/g, '$1• ')
+        // Hapus penanda bold/italic (**teks**, *teks*, __teks__)
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/\*([^*]+)\*/g, '$1')
+        .replace(/__([^_]+)__/g, '$1')
+        // Bersihkan seluruh sisa tanda * atau # yang mungkin tersisa
+        .replace(/\*+/g, '')
+        .replace(/#/g, '');
+
+      // Rapikan spasi berlebih di akhir baris tanpa merusak indentasi sub-poin
+      return l.replace(/\s+$/g, '');
+    });
+
+  return cleanedLines
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
  * Memastikan teks notula berbentuk tepat satu paragraf narasi tanpa numbering atau bullet points.
  */
 export function formatSingleParagraphNoNumberingLocal(text: string): string {
   if (!text) return '';
-  const lines = text
+  const lines = sanitizeKombelMateriText(text)
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean)
@@ -75,41 +110,39 @@ export function synthesizeKombelMaterialAndNotulaLocal(params: {
   ];
 
   const materiLengkap = `
-# PANDUAN & MATERI KOMUNITAS BELAJAR (KOMBEL)
-## ${judulResmi.toUpperCase()}
-**Satuan Pendidikan:** ${cleanSekolah}  
-**Narasumber / Fasilitator:** ${cleanNarasumber}  
-**Sasaran Peserta:** ${cleanSasaran}  
-**Fokus Utama:** ${cleanFokus}  
+PANDUAN & MATERI KOMUNITAS BELAJAR (KOMBEL)
+${judulResmi.toUpperCase()}
+Satuan Pendidikan: ${cleanSekolah}
+Narasumber / Fasilitator: ${cleanNarasumber}
+Sasaran Peserta: ${cleanSasaran}
+Fokus Utama: ${cleanFokus}
 
----
-
-### BAB I. PENDAHULUAN & URGENSI KEGIATAN
+BAB I. PENDAHULUAN & URGENSI KEGIATAN
 Komunitas Belajar (Kombel) merupakan wadah strategis bagi para pendidik untuk saling belajar, berefleksi, dan berkolaborasi dalam menyelesaikan permasalahan pembelajaran nyata di kelas. Pembahasan mengenai "${judulResmi}" diselenggarakan atas dasar kebutuhan peningkatan kapasitas guru dalam mengadaptasi kurikulum yang berpusat pada peserta didik. Di tengah dinamika transformasi pendidikan saat ini, guru dituntut tidak hanya menguasai konten keilmuan, tetapi juga memiliki kepekaan pedagogis dalam memfasilitasi keragaman gaya belajar, minat, dan kesiapan murid secara inklusif.
 
-### BAB II. LANDASAN REGULASI & PRINSIP PEDAGOGIS
-1. **Regulasi Kurikulum:** Permendikbudristek tentang Standar Proses dan Kurikulum Merdeka yang menekankan kemerdekaan berpikir, pembelajaran bermakna, dan iklim sekolah yang aman, inklusif, dan membahagiakan.
-2. **Prinsip Pembelajaran Berdiferensiasi:** Guru memetakan profil belajar siswa berdasarkan kesiapan belajar (readiness), minat (interest), dan profil belajar (learning profile) melalui asesmen awal/diagnostik yang objektif.
-3. **Pemanfaatan Ekosistem Digital:** Mengintegrasikan platform edukasi nasional (PMM, akun Belajar.id) dan perangkat ajar interaktif guna mendukung diversifikasi sumber belajar.
+BAB II. LANDASAN REGULASI & PRINSIP PEDAGOGIS
+1. Regulasi Kurikulum: Permendikbudristek tentang Standar Proses dan Kurikulum Merdeka yang menekankan kemerdekaan berpikir, pembelajaran bermakna, dan iklim sekolah yang aman, inklusif, dan membahagiakan.
+2. Prinsip Pembelajaran Berdiferensiasi: Guru memetakan profil belajar siswa berdasarkan kesiapan belajar (readiness), minat (interest), dan profil belajar (learning profile) melalui asesmen awal/diagnostik yang objektif.
+3. Pemanfaatan Ekosistem Digital: Mengintegrasikan platform edukasi nasional (PMM, akun Belajar.id) dan perangkat ajar interaktif guna mendukung diversifikasi sumber belajar.
 
-### BAB III. POKOK SUBSTANSI & PEMBAHASAN MATERI INTI
-1. **Pemetaan Kebutuhan Belajar:** Melakukan identifikasi kendala siswa secara berkala menggunakan instrumen asesmen formatif sederhana yang langsung dapat ditindaklanjuti.
-2. **Diferensiasi Konten, Proses, dan Produk:**
-   - *Diferensiasi Konten:* Menyediakan bahan belajar berjenjang (visual, audio, kinestetik) agar seluruh siswa dapat mengakses materi sesuai tingkat kemampuannya.
-   - *Diferensiasi Proses:* Menerapkan variasi scaffolding, kerja kelompok berjenjang, dan pendampingan individu untuk kelompok yang membutuhkan bimbingan intensif.
-   - *Diferensiasi Produk:* Memberikan keleluasaan bagi murid untuk mendemonstrasikan pemahaman materi lewat berbagai karya otentik (infografis, presentasi lisan, model fisik, atau portofolio praktik).
-3. **Pengelolaan Budaya Positif di Kelas:** Menumbuhkan kesepakatan kelas bersama, komunikasi asertif, dan disiplin positif yang menumbuhkan motivasi intrinsik anak.
+BAB III. POKOK SUBSTANSI & PEMBAHASAN MATERI INTI
+1. Pemetaan Kebutuhan Belajar: Melakukan identifikasi kendala siswa secara berkala menggunakan instrumen asesmen formatif sederhana yang langsung dapat ditindaklanjuti.
+2. Diferensiasi Konten, Proses, dan Produk:
+   • Diferensiasi Konten: Menyediakan bahan belajar berjenjang (visual, audio, kinestetik) agar seluruh siswa dapat mengakses materi sesuai tingkat kemampuannya.
+   • Diferensiasi Proses: Menerapkan variasi scaffolding, kerja kelompok berjenjang, dan pendampingan individu untuk kelompok yang membutuhkan bimbingan intensif.
+   • Diferensiasi Produk: Memberikan keleluasaan bagi murid untuk mendemonstrasikan pemahaman materi lewat berbagai karya otentik (infografis, presentasi lisan, model fisik, atau portofolio praktik).
+3. Pengelolaan Budaya Positif di Kelas: Menumbuhkan kesepakatan kelas bersama, komunikasi asertif, dan disiplin positif yang menumbuhkan motivasi intrinsik anak.
 
-### BAB IV. STRATEGI IMPLEMENTASI & AKSI NYATA DI SEKOLAH
+BAB IV. STRATEGI IMPLEMENTASI & AKSI NYATA DI SEKOLAH
 Untuk merealisasikan materi pembinaan ini di kelas, setiap pendidik di ${cleanSekolah} diarahkan menerapkan tahapan:
-- **Perencanaan (Plan):** Merevisi modul ajar mingguan dengan menyisipkan rubrik asesmen formatif dan rencana diferensiasi yang terukur.
-- **Pelaksanaan (Do):** Mempraktikkan skenario pembelajaran aktif berbasis inquiry, project-based learning (PjBL), atau problem solving kontekstual.
-- **Pengamatan & Refleksi (Check/Reflect):** Mengobservasi keterlibatan murid dan mencatat umpan balik sebagai bahan perbaikan siklus berikutnya.
+• Perencanaan (Plan): Merevisi modul ajar mingguan dengan menyisipkan rubrik asesmen formatif dan rencana diferensiasi yang terukur.
+• Pelaksanaan (Do): Mempraktikkan skenario pembelajaran aktif berbasis inquiry, project-based learning (PjBL), atau problem solving kontekstual.
+• Pengamatan & Refleksi (Check/Reflect): Mengobservasi keterlibatan murid dan mencatat umpan balik sebagai bahan perbaikan siklus berikutnya.
 
-### BAB V. LEMBAR REFLEKSI & RENCANA TINDAK LANJUT (RTL)
-- *Refleksi Pribadi Guru:* Hal baru apa yang paling mendesak untuk segera diterapkan di kelas saya setelah pembinaan ini?
-- *Rencana Aksi Kolaboratif:* Penjadwalan rekan sejawat (peer observation) untuk saling memberikan umpan balik konstruktif terhadap praktik ajar di kelas.
-- *Komitmen Diseminasi:* Menghasilkan minimal 1 bukti karya aksi nyata yang didokumentasikan dalam portofolio Komunitas Belajar ${cleanSekolah}.
+BAB V. LEMBAR REFLEKSI & RENCANA TINDAK LANJUT (RTL)
+• Refleksi Pribadi Guru: Hal baru apa yang paling mendesak untuk segera diterapkan di kelas saya setelah pembinaan ini?
+• Rencana Aksi Kolaboratif: Penjadwalan rekan sejawat (peer observation) untuk saling memberikan umpan balik konstruktif terhadap praktik ajar di kelas.
+• Komitmen Diseminasi: Menghasilkan minimal 1 bukti karya aksi nyata yang didokumentasikan dalam portofolio Komunitas Belajar ${cleanSekolah}.
 `.trim();
 
   const pembukaanNotula = `Kegiatan Pekan Pembinaan Rutin dan Komunitas Belajar (Kombel) di lingkungan ${cleanSekolah} dibuka secara khidmat dengan pembacaan doa bersama yang dipimpin oleh pembawa acara. Kepala Sekolah ${cleanSekolah}, ${cleanKepsek}, dalam sambutan pembukaannya menegaskan komitmen seluruh dewan guru untuk senantiasa meningkatkan profesionalisme pendidik dan menyelaraskan iklim pembelajaran kelas dengan tuntutan kurikulum terkini demi mewujudkan ekosistem sekolah yang unggul dan berpihak pada murid.`;

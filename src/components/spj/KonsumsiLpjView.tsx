@@ -18,6 +18,7 @@ import {
   synthesizeKombelMaterialAndNotulaLocal,
   synthesizeNotulaFromMaterialLocal,
   formatSingleParagraphNoNumberingLocal,
+  sanitizeKombelMateriText,
   KombelMateriResponse,
   KombelNotulaResponse
 } from '../../utils/kombelSynthesizer';
@@ -48,7 +49,14 @@ import {
   CloudOff,
   Clock,
   AlertCircle,
-  RefreshCw
+  RefreshCw,
+  Camera,
+  Upload,
+  ArrowUp,
+  ArrowDown,
+  Link2,
+  Unlink,
+  Minus
 } from 'lucide-react';
 
 interface KonsumsiLpjViewProps {
@@ -117,7 +125,238 @@ export interface KombelDocRecord {
     materiLengkap: string;
     ringkasanMateri: string;
   } | null;
+  dokumentasiList?: KombelFotoItem[];
+  mergedTxIds?: string[];
+  baseGroupKey?: string;
+  sessionIndex?: number;
+  sessionCount?: number;
   updatedAt?: string;
+}
+
+export interface KombelFotoItem {
+  id: string;
+  dataUrl: string;
+  caption: string;
+}
+
+interface KombelAllocatedItem {
+  noBku: string;
+  uraian: string;
+  allocatedVolume: number | null;
+  totalVolume: number | null;
+  satuan: string;
+  allocatedNominal: number;
+  totalNominal: number;
+}
+
+interface KombelActivityGroup {
+  groupKey: string;
+  baseGroupKey: string;
+  sessionIndex: number;
+  sessionCount: number;
+  memberIds: string[];
+  transactions: TransaksiBKU[];
+  primaryTx: TransaksiBKU;
+  allocatedItems: KombelAllocatedItem[];
+  allocatedNominal: number;
+  totalNominal: number;
+  tanggal: string;
+  displayLabel: string;
+  cleanActivityTitle: string;
+  noBkuLabel: string;
+}
+
+interface KombelGroupPrefs {
+  splitTxIds: string[];
+  manualGroups: string[][];
+  sessionSplits?: Record<string, number>;
+}
+
+function allocateKombelItemsForSession(
+  transactions: TransaksiBKU[],
+  sessionIndex: number,
+  sessionCount: number
+): { items: KombelAllocatedItem[]; sessionNominal: number } {
+  const items: KombelAllocatedItem[] = [];
+  let sessionNominal = 0;
+
+  transactions.forEach((tx) => {
+    const rincian = Array.isArray(tx.rincian_barang) ? tx.rincian_barang : [];
+    if (rincian.length > 0) {
+      rincian.forEach((r) => {
+        const totalNom = Math.round(Number(r.jumlah_transaksi) || 0);
+        const rawVol = r.volume !== null && r.volume !== undefined ? Number(r.volume) : null;
+        const satuan = (r.satuan || 'paket').trim();
+        const hargaSat = r.harga_satuan !== null && r.harga_satuan !== undefined ? Number(r.harga_satuan) : null;
+
+        let allocVol: number | null = null;
+        let allocNom = 0;
+
+        if (rawVol !== null && Number.isFinite(rawVol) && rawVol > 0) {
+          if (Number.isInteger(rawVol)) {
+            const baseVol = Math.floor(rawVol / sessionCount);
+            const remVol = rawVol % sessionCount;
+            allocVol = baseVol + (sessionIndex <= remVol ? 1 : 0);
+          } else {
+            const perSess = Number((rawVol / sessionCount).toFixed(2));
+            if (sessionIndex < sessionCount) {
+              allocVol = perSess;
+            } else {
+              allocVol = Number((rawVol - perSess * (sessionCount - 1)).toFixed(2));
+            }
+          }
+
+          if (
+            hargaSat !== null &&
+            Number.isFinite(hargaSat) &&
+            hargaSat > 0 &&
+            Math.abs(Math.round(rawVol * hargaSat) - totalNom) <= 5
+          ) {
+            allocNom = Math.round(allocVol * hargaSat);
+          } else {
+            const baseNom = Math.floor(totalNom / sessionCount);
+            const remNom = totalNom % sessionCount;
+            allocNom = baseNom + (sessionIndex <= remNom ? 1 : 0);
+          }
+        } else {
+          const baseNom = Math.floor(totalNom / sessionCount);
+          const remNom = totalNom % sessionCount;
+          allocNom = baseNom + (sessionIndex <= remNom ? 1 : 0);
+        }
+
+        sessionNominal += allocNom;
+        items.push({
+          noBku: tx.no_bku || '-',
+          uraian: r.uraian_barang || tx.keterangan || 'Belanja Kombel',
+          allocatedVolume: allocVol,
+          totalVolume: rawVol,
+          satuan,
+          allocatedNominal: allocNom,
+          totalNominal: totalNom
+        });
+      });
+    } else {
+      const totalNom = Math.round(Number(tx.total_pengeluaran_bku) || 0);
+      const baseNom = Math.floor(totalNom / sessionCount);
+      const remNom = totalNom % sessionCount;
+      const allocNom = baseNom + (sessionIndex <= remNom ? 1 : 0);
+      sessionNominal += allocNom;
+      items.push({
+        noBku: tx.no_bku || '-',
+        uraian: tx.keterangan || 'Belanja Kombel',
+        allocatedVolume: null,
+        totalVolume: null,
+        satuan: '',
+        allocatedNominal: allocNom,
+        totalNominal: totalNom
+      });
+    }
+  });
+
+  return { items, sessionNominal };
+}
+
+function normalizeKombelTxDate(raw?: string): string {
+  const s = (raw || '').trim();
+  if (!s) return '';
+  const parts = s.split(/[-/]/);
+  if (parts.length !== 3) return s;
+  if (parts[0].length === 4) {
+    return `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
+  }
+  return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+}
+
+function stripConsumptionPrefixes(raw: string): string {
+  return (raw || '')
+    .replace(
+      /^(?:belanja|pembelian|biaya|pengadaan|pembayaran)?\s*(?:makan(?:an)?\s*(?:dan|&)?\s*minum(?:an)?|makan\s*siang|snack|kue|kudapan|konsumsi|air\s*mineral|nasi\s*kotak|nasi\s*box)\s*(?:untuk|pada|dalam)?\s*/gi,
+      ''
+    )
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function extractCoreKombelKey(tx: TransaksiBKU): string {
+  const raw = tx.rincian_barang?.[0]?.uraian_barang || tx.keterangan || '';
+  const stripped = stripConsumptionPrefixes(raw).toLowerCase();
+  const norm = stripped.replace(/[^a-z0-9]/g, '');
+  if (norm.length >= 4) return norm;
+  const kode = (tx.kode_kegiatan || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  return kode || 'kombel';
+}
+
+const MAX_KOMBEL_FOTO_BYTES = 48000; // ~48 KB per foto agar aman disimpan di dokumen Firestore (maks 1 MB)
+const MAX_KOMBEL_STORE_BYTES = 850000; // Batas aman total dokumen kombel_data/{schoolId}
+
+async function compressKombelPhoto(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error(`File "${file.name}" bukan format gambar yang didukung.`);
+  }
+  if (file.size > 12 * 1024 * 1024) {
+    throw new Error(`Ukuran file "${file.name}" terlalu besar (maksimal 12 MB sebelum kompresi).`);
+  }
+
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(`Gagal membaca file "${file.name}".`));
+    reader.onload = (evt) => {
+      const img = new Image();
+      img.onerror = () => reject(new Error(`File "${file.name}" tidak dapat dimuat sebagai gambar.`));
+      img.onload = () => {
+        const renderCompressed = (maxDim: number, quality: number): string | null => {
+          const canvas = document.createElement('canvas');
+          let width = img.width || 800;
+          let height = img.height || 600;
+
+          if (width > height) {
+            if (width > maxDim) {
+              height = Math.max(1, Math.round((height * maxDim) / width));
+              width = maxDim;
+            }
+          } else {
+            if (height > maxDim) {
+              width = Math.max(1, Math.round((width * maxDim) / height));
+              height = maxDim;
+            }
+          }
+
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return null;
+
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, width, height);
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, 0, 0, width, height);
+
+          return canvas.toDataURL('image/jpeg', quality);
+        };
+
+        let maxDim = 760;
+        let quality = 0.72;
+        let result = renderCompressed(maxDim, quality);
+        let attempt = 0;
+
+        while (result && result.length > MAX_KOMBEL_FOTO_BYTES && attempt < 7) {
+          attempt++;
+          maxDim = Math.max(360, Math.round(maxDim * 0.82));
+          quality = Math.max(0.32, Number((quality - 0.08).toFixed(2)));
+          result = renderCompressed(maxDim, quality);
+        }
+
+        if (!result) {
+          reject(new Error(`Gagal memproses gambar "${file.name}".`));
+          return;
+        }
+        resolve(result);
+      };
+      img.src = String(evt.target?.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 const BULAN_NAMES_ID = [
@@ -158,6 +397,44 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
     return data;
   }, [monthlyStore, activeMonthIndex, data]);
 
+  const { schoolId, readOnly } = useSchool();
+  const [groupPrefs, setGroupPrefs] = useState<KombelGroupPrefs>(() => {
+    const raw = readLS<KombelGroupPrefs>(schoolId, 'kombel_group_prefs_v1', {
+      splitTxIds: [],
+      manualGroups: [],
+      sessionSplits: {}
+    });
+    return {
+      splitTxIds: Array.isArray(raw?.splitTxIds) ? raw.splitTxIds : [],
+      manualGroups: Array.isArray(raw?.manualGroups) ? raw.manualGroups : [],
+      sessionSplits: raw?.sessionSplits && typeof raw.sessionSplits === 'object' ? raw.sessionSplits : {}
+    };
+  });
+
+  // Reset groupPrefs saat berpindah sekolah
+  useEffect(() => {
+    const raw = readLS<KombelGroupPrefs>(schoolId, 'kombel_group_prefs_v1', {
+      splitTxIds: [],
+      manualGroups: [],
+      sessionSplits: {}
+    });
+    setGroupPrefs({
+      splitTxIds: Array.isArray(raw?.splitTxIds) ? raw.splitTxIds : [],
+      manualGroups: Array.isArray(raw?.manualGroups) ? raw.manualGroups : [],
+      sessionSplits: raw?.sessionSplits && typeof raw.sessionSplits === 'object' ? raw.sessionSplits : {}
+    });
+  }, [schoolId]);
+
+  const updateGroupPrefs = (next: KombelGroupPrefs) => {
+    const normalized: KombelGroupPrefs = {
+      splitTxIds: Array.isArray(next.splitTxIds) ? next.splitTxIds : [],
+      manualGroups: Array.isArray(next.manualGroups) ? next.manualGroups : [],
+      sessionSplits: next.sessionSplits && typeof next.sessionSplits === 'object' ? next.sessionSplits : {}
+    };
+    setGroupPrefs(normalized);
+    writeLS(schoolId, 'kombel_group_prefs_v1', normalized);
+  };
+
   // Transaksi BKU/RKAS yang memiliki tag 'Komunitas Belajar' atau kata kunci Kombel
   const kombelTransactions = useMemo(() => {
     return (effectiveData || []).filter((tx) => {
@@ -176,6 +453,131 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
       return /kombel|komunitas belajar|pekan pembinaan|pembinaan guru|pembinaan rutin|kkg\b|mgmp\b|berbagi praktik baik/i.test(text);
     });
   }, [effectiveData]);
+
+  // Gabungkan transaksi Kombel dari kegiatan yang sama (mis. Makan & Minum + Snack), lalu ekspansi jika dipecah menjadi >1 sesi kegiatan
+  const kombelGroups = useMemo<KombelActivityGroup[]>(() => {
+    const txItems = kombelTransactions.map((tx, idx) => ({
+      tx,
+      txId: tx.id || `${tx.no_bku}-${idx}`
+    }));
+    const itemById = new Map(txItems.map((it) => [it.txId, it]));
+    const consumed = new Set<string>();
+    const splitSet = new Set(groupPrefs.splitTxIds || []);
+    const sessionSplitsMap = groupPrefs.sessionSplits || {};
+    const groups: KombelActivityGroup[] = [];
+
+    const expandAndPushGroup = (
+      members: Array<{ tx: TransaksiBKU; txId: string }>,
+      forcedBaseKey?: string
+    ) => {
+      const memberIds = members.map((m) => m.txId);
+      const baseGroupKey =
+        forcedBaseKey ||
+        (memberIds.length === 1 ? memberIds[0] : `grp_${memberIds.slice().sort().join('__')}`);
+      const transactions = members.map((m) => m.tx);
+      const primaryTx = transactions[0];
+      const totalNominal = transactions.reduce(
+        (sum, t) => sum + (Number(t.total_pengeluaran_bku) || 0),
+        0
+      );
+      const noBkuList = transactions
+        .map((t) => (t.no_bku || '').trim())
+        .filter((n) => n && n !== '-');
+      const noBkuLabel = noBkuList.length > 0 ? noBkuList.join(' + ') : '-';
+
+      const rawTitles = transactions.map(
+        (t) => t.rincian_barang?.[0]?.uraian_barang || t.keterangan || 'Kegiatan Komunitas Belajar'
+      );
+      const cleanedTitles = rawTitles.map((r) => stripConsumptionPrefixes(r)).filter(Boolean);
+      const cleanActivityTitle =
+        cleanedTitles.find((c) => c.length >= 4) || rawTitles[0] || 'Kegiatan Komunitas Belajar';
+
+      let baseDisplayLabel = rawTitles[0];
+      if (transactions.length > 1) {
+        const badges: string[] = [];
+        const joinedRaw = rawTitles.join(' | ').toLowerCase();
+        if (/makan/.test(joinedRaw)) badges.push('Makan & Minum');
+        if (/snack|kue|kudapan/.test(joinedRaw)) badges.push('Snack');
+        const suffix =
+          badges.length > 0 ? badges.join(' + ') : `${transactions.length} belanja BKU`;
+        baseDisplayLabel = `${cleanActivityTitle} (${suffix})`;
+      }
+
+      const sessionCount = Math.max(1, Math.min(12, Math.floor(sessionSplitsMap[baseGroupKey] || 1)));
+
+      for (let sIdx = 1; sIdx <= sessionCount; sIdx++) {
+        const groupKey = sIdx === 1 ? baseGroupKey : `${baseGroupKey}__sesi_${sIdx}`;
+        const { items: allocatedItems, sessionNominal } = allocateKombelItemsForSession(
+          transactions,
+          sIdx,
+          sessionCount
+        );
+        const displayLabel =
+          sessionCount > 1
+            ? `Sesi ${sIdx}/${sessionCount} • ${baseDisplayLabel}`
+            : baseDisplayLabel;
+
+        groups.push({
+          groupKey,
+          baseGroupKey,
+          sessionIndex: sIdx,
+          sessionCount,
+          memberIds,
+          transactions,
+          primaryTx,
+          allocatedItems,
+          allocatedNominal: sessionNominal,
+          totalNominal,
+          tanggal: primaryTx.tanggal || '',
+          displayLabel,
+          cleanActivityTitle,
+          noBkuLabel
+        });
+      }
+    };
+
+    // 1. Proses penggabungan manual oleh user
+    (groupPrefs.manualGroups || []).forEach((idList) => {
+      const members = (idList || [])
+        .filter((id) => !consumed.has(id) && itemById.has(id))
+        .map((id) => itemById.get(id)!);
+      if (members.length > 0) {
+        members.forEach((m) => consumed.add(m.txId));
+        expandAndPushGroup(members);
+      }
+    });
+
+    // 2. Proses otomatis: tanggal sama + aktivitas inti sama (Makan & Minum + Snack)
+    const autoBuckets = new Map<string, Array<{ tx: TransaksiBKU; txId: string }>>();
+    const orderedKeys: string[] = [];
+
+    txItems.forEach((item) => {
+      if (consumed.has(item.txId)) return;
+      if (splitSet.has(item.txId)) {
+        const singleKey = `__single__${item.txId}`;
+        autoBuckets.set(singleKey, [item]);
+        orderedKeys.push(singleKey);
+        return;
+      }
+      const dateKey = normalizeKombelTxDate(item.tx.tanggal) || 'nodate';
+      const coreKey = extractCoreKombelKey(item.tx);
+      const bucketKey = `${dateKey}__${coreKey}`;
+      if (!autoBuckets.has(bucketKey)) {
+        autoBuckets.set(bucketKey, []);
+        orderedKeys.push(bucketKey);
+      }
+      autoBuckets.get(bucketKey)!.push(item);
+    });
+
+    orderedKeys.forEach((k) => {
+      const members = autoBuckets.get(k) || [];
+      if (members.length > 0) {
+        expandAndPushGroup(members);
+      }
+    });
+
+    return groups;
+  }, [kombelTransactions, groupPrefs]);
 
   const [selectedTxId, setSelectedTxId] = useState<string>('manual');
 
@@ -330,11 +732,17 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
     ringkasanMateri: string;
   } | null>(null);
 
-  // Active Document Tab: 'surat' | 'acara' | 'hadir' | 'notula' | 'materi' | 'all' | 'ana'
-  const [currentDocTab, setCurrentDocTab] = useState<'surat' | 'acara' | 'hadir' | 'notula' | 'materi' | 'all' | 'ana'>('surat');
+  // Foto Dokumentasi Kegiatan Kombel
+  const [dokumentasiList, setDokumentasiList] = useState<KombelFotoItem[]>([]);
+  const [isUploadingFoto, setIsUploadingFoto] = useState(false);
+  const [fotoUploadError, setFotoUploadError] = useState<string | null>(null);
+
+  // Active Document Tab: 'surat' | 'acara' | 'hadir' | 'notula' | 'materi' | 'dokumentasi' | 'all' | 'ana'
+  const [currentDocTab, setCurrentDocTab] = useState<
+    'surat' | 'acara' | 'hadir' | 'notula' | 'materi' | 'dokumentasi' | 'all' | 'ana'
+  >('surat');
 
   // Kombel Store per Transaksi & Sinkronisasi Cloud Firestore
-  const { schoolId, readOnly } = useSchool();
   const [kombelStore, setKombelStore] = useState<Record<string, KombelDocRecord>>(() => {
     const raw = readLS<Record<string, KombelDocRecord>>(schoolId, 'kombel_store_v2', {});
     return raw && typeof raw === 'object' ? raw : {};
@@ -345,7 +753,34 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
     message: string;
   } | null>(null);
 
-  const getStorageKey = (id: string) => (id === 'manual' ? `manual_m${activeMonthIndex}` : id);
+  const activeKombelGroup = useMemo(() => {
+    if (selectedTxId === 'manual') return undefined;
+    return kombelGroups.find(
+      (g) => g.groupKey === selectedTxId || g.memberIds.includes(selectedTxId)
+    );
+  }, [kombelGroups, selectedTxId]);
+
+  const findSavedRecordForGroup = (
+    group: KombelActivityGroup | undefined,
+    store: Record<string, KombelDocRecord>
+  ): KombelDocRecord | undefined => {
+    if (!group) return undefined;
+    const direct = store[group.groupKey];
+    if (direct?.isFilled) return direct;
+    // Fallback data lama hanya untuk Sesi 1 (agar Sesi 2, 3, dst tetap blank independen)
+    if (group.sessionIndex === 1) {
+      for (const mid of group.memberIds) {
+        if (store[mid]?.isFilled) return store[mid];
+      }
+    }
+    return direct;
+  };
+
+  const getStorageKey = (id: string) => {
+    if (id === 'manual') return `manual_m${activeMonthIndex}`;
+    const matched = kombelGroups.find((g) => g.groupKey === id || g.memberIds.includes(id));
+    return matched ? matched.groupKey : id;
+  };
   const currentKombelKey = getStorageKey(selectedTxId);
   const currentKombelKeyRef = useRef<string>(currentKombelKey);
   const kombelStoreRef = useRef<Record<string, KombelDocRecord>>(kombelStore);
@@ -358,7 +793,12 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
     kombelStoreRef.current = kombelStore;
   }, [kombelStore]);
 
-  const createBlankKombelState = (id: string, tx?: TransaksiBKU): KombelDocRecord => {
+  const createBlankKombelState = (
+    id: string,
+    tx?: TransaksiBKU,
+    sessionIndex: number = 1,
+    sessionCount: number = 1
+  ): KombelDocRecord => {
     const mm = String(activeMonthIndex).padStart(2, '0');
     let cleanTanggal = `2026-${mm}-14`;
     if (tx && tx.tanggal) {
@@ -367,10 +807,35 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
         cleanTanggal = parts[0].length === 4 ? tx.tanggal : `${parts[2]}-${parts[1]}-${parts[0]}`;
       }
     }
+    // Untuk sesi ke-2, ke-3, dst. sarankan tanggal berbeda (+7 hari per sesi dalam bulan yang sama)
+    if (sessionIndex > 1) {
+      const dParts = cleanTanggal.split('-');
+      if (dParts.length === 3) {
+        const yNum = parseInt(dParts[0], 10) || 2026;
+        const mNum = parseInt(dParts[1], 10) || activeMonthIndex;
+        const dNum = parseInt(dParts[2], 10) || 1;
+        const maxDay = new Date(yNum, mNum, 0).getDate();
+        let nextDay = dNum + (sessionIndex - 1) * 7;
+        if (nextDay > maxDay) {
+          nextDay = Math.min(maxDay, Math.max(1, ((dNum + (sessionIndex - 1) * 5 - 1) % maxDay) + 1));
+        }
+        cleanTanggal = `${yNum}-${String(mNum).padStart(2, '0')}-${String(nextDay).padStart(2, '0')}`;
+      }
+    }
+
+    let cleanTglSurat = `2026-${mm}-10`;
+    const tParts = cleanTanggal.split('-');
+    if (tParts.length === 3) {
+      const dayVal = parseInt(tParts[2], 10) || 10;
+      const suratDay = Math.max(1, dayVal - 3);
+      cleanTglSurat = `${tParts[0]}-${tParts[1]}-${String(suratDay).padStart(2, '0')}`;
+    }
+
+    const baseNo = tx && tx.no_bku && tx.no_bku !== '-' ? tx.no_bku : '015';
     const cleanNomor =
-      tx && tx.no_bku && tx.no_bku !== '-'
-        ? `421.2/${tx.no_bku}-SD/${mm}/2026`
-        : `421.2/015-SD/${mm}/2026`;
+      sessionCount > 1
+        ? `421.2/${baseNo}.${sessionIndex}-SD/${mm}/2026`
+        : `421.2/${baseNo}-SD/${mm}/2026`;
 
     return {
       txId: id,
@@ -386,7 +851,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
       materi: '',
       nomor: cleanNomor,
       kota: metadata.desaKecamatan || 'Ciseeng',
-      tglSurat: `2026-${mm}-10`,
+      tglSurat: cleanTglSurat,
       lampiran: '1 (satu) lembar',
       hal: 'Undangan',
       kepada: metadata.namaSekolah ? `Yth. Dewan Guru ${metadata.namaSekolah}` : 'Yth. Dewan Guru Satuan Pendidikan',
@@ -416,6 +881,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
       aiSasaranInput: 'Seluruh Dewan Guru dan Tenaga Kependidikan',
       aiNarasumberInput: teachers.length > 0 ? teachers[0].nama : (metadata.kepalaSekolah || 'Narasumber / Fasilitator'),
       generatedMateriData: null,
+      dokumentasiList: [],
       updatedAt: new Date().toISOString()
     };
   };
@@ -429,7 +895,8 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
       nIsi?.trim() ||
       nPenutup?.trim() ||
       pdfTxt?.trim() ||
-      generatedMateriData
+      generatedMateriData ||
+      dokumentasiList.length > 0
     );
     return {
       txId: key,
@@ -469,6 +936,11 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
       aiSasaranInput,
       aiNarasumberInput,
       generatedMateriData,
+      dokumentasiList,
+      mergedTxIds: activeKombelGroup?.memberIds,
+      baseGroupKey: activeKombelGroup?.baseGroupKey,
+      sessionIndex: activeKombelGroup?.sessionIndex,
+      sessionCount: activeKombelGroup?.sessionCount,
       updatedAt: new Date().toISOString()
     };
   };
@@ -510,17 +982,35 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
     setKepNip(rec.kepNip || metadata.nipKepalaSekolah || '');
     setNotulen(rec.notulen || (teachers.length > 0 ? teachers[0].nama : ''));
     setAgendaRapat(rec.agendaRapat || '');
-    setPdfTxt(rec.pdfTxt || '');
+    setPdfTxt(sanitizeKombelMateriText(rec.pdfTxt || ''));
     setPdfInfo(rec.pdfInfo || 'Belum ada file.');
-    setNPembukaan(rec.nPembukaan || '');
-    setNIsi(rec.nIsi || '');
-    setNPenutup(rec.nPenutup || '');
+    setNPembukaan(sanitizeKombelMateriText(rec.nPembukaan || ''));
+    setNIsi(sanitizeKombelMateriText(rec.nIsi || ''));
+    setNPenutup(sanitizeKombelMateriText(rec.nPenutup || ''));
     setSkemaInput(rec.skemaInput || 'skema2_ai');
     setAiJudulInput(rec.aiJudulInput || '');
     setAiFokusInput(rec.aiFokusInput || '');
     setAiSasaranInput(rec.aiSasaranInput || 'Seluruh Dewan Guru dan Tenaga Kependidikan');
     setAiNarasumberInput(rec.aiNarasumberInput || (teachers.length > 0 ? teachers[0].nama : metadata.kepalaSekolah || ''));
-    setGeneratedMateriData(rec.generatedMateriData || null);
+    setGeneratedMateriData(
+      rec.generatedMateriData
+        ? {
+            judulResmi: sanitizeKombelMateriText(rec.generatedMateriData.judulResmi || ''),
+            deskripsi: sanitizeKombelMateriText(rec.generatedMateriData.deskripsi || ''),
+            tujuan: Array.isArray(rec.generatedMateriData.tujuan)
+              ? rec.generatedMateriData.tujuan.map((t) => sanitizeKombelMateriText(t)).filter(Boolean)
+              : [],
+            materiLengkap: sanitizeKombelMateriText(rec.generatedMateriData.materiLengkap || ''),
+            ringkasanMateri: sanitizeKombelMateriText(rec.generatedMateriData.ringkasanMateri || '')
+          }
+        : null
+    );
+    setDokumentasiList(
+      Array.isArray(rec.dokumentasiList)
+        ? rec.dokumentasiList.filter((item) => item && typeof item.dataUrl === 'string' && item.dataUrl.length > 0)
+        : []
+    );
+    setFotoUploadError(null);
     setMateriStatus(null);
   };
 
@@ -553,6 +1043,29 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
         kombelStoreRef.current = merged;
         setKombelStore(merged);
         writeLS(schoolId, 'kombel_store_v2', merged);
+
+        // Pulihkan jumlah sesi dari data cloud jika belum tersimpan di preferensi lokal
+        setGroupPrefs((prev) => {
+          const nextSessionSplits = { ...(prev.sessionSplits || {}) };
+          let prefsChanged = false;
+          Object.entries(merged).forEach(([recKey, recVal]) => {
+            const sesiMatch = recKey.match(/^(.*)__sesi_(\d+)$/);
+            const inferredBase = recVal?.baseGroupKey || (sesiMatch ? sesiMatch[1] : undefined);
+            const inferredCount =
+              recVal?.sessionCount || (sesiMatch ? parseInt(sesiMatch[2], 10) : 1);
+            if (inferredBase && inferredCount > 1) {
+              const curr = nextSessionSplits[inferredBase] || 1;
+              if (inferredCount > curr) {
+                nextSessionSplits[inferredBase] = inferredCount;
+                prefsChanged = true;
+              }
+            }
+          });
+          if (!prefsChanged) return prev;
+          const updatedPrefs = { ...prev, sessionSplits: nextSessionSplits };
+          writeLS(schoolId, 'kombel_group_prefs_v1', updatedPrefs);
+          return updatedPrefs;
+        });
 
         const nextActiveRec = merged[activeKey];
         if (
@@ -629,9 +1142,16 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
     }
 
     // 2. Berpindah ke Kombel yang baru
-    setSelectedTxId(nextTxId);
-    const nextKey = nextTxId === 'manual' ? `manual_m${activeMonthIndex}` : nextTxId;
-    const existingRec = kombelStore[nextKey];
+    const nextGroup =
+      nextTxId === 'manual'
+        ? undefined
+        : kombelGroups.find((g) => g.groupKey === nextTxId || g.memberIds.includes(nextTxId));
+    const nextKey = nextTxId === 'manual' ? `manual_m${activeMonthIndex}` : nextGroup?.groupKey || nextTxId;
+    setSelectedTxId(nextTxId === 'manual' ? 'manual' : nextKey);
+    const existingRec =
+      nextTxId === 'manual'
+        ? kombelStore[nextKey]
+        : findSavedRecordForGroup(nextGroup, kombelStore);
 
     if (existingRec && existingRec.isFilled) {
       // Kombel ini sudah diisi/disimpan -> Pulihkan datanya
@@ -645,8 +1165,13 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
       setTimeout(() => setKombelSaveFeedback(null), 3000);
     } else {
       // Kombel ini belum diisi -> SEMUA FORM BERSIH / BLANK
-      const nextTx = kombelTransactions.find((t, idx) => (t.id || `${t.no_bku}-${idx}`) === nextTxId);
-      const blankState = createBlankKombelState(nextKey, nextTx);
+      const nextTx = nextGroup?.primaryTx || kombelTransactions.find((t, idx) => (t.id || `${t.no_bku}-${idx}`) === nextTxId);
+      const blankState = createBlankKombelState(
+        nextKey,
+        nextTx,
+        nextGroup?.sessionIndex || 1,
+        nextGroup?.sessionCount || 1
+      );
       applyRecordToForm(blankState);
       setKombelSaveFeedback(null);
     }
@@ -726,12 +1251,17 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
     if (readOnly) return;
     if (window.confirm('Kosongkan semua isian form untuk Kombel yang sedang aktif ini?')) {
       const key = getStorageKey(selectedTxId);
-      const tx = kombelTransactions.find((t, idx) => (t.id || `${t.no_bku}-${idx}`) === selectedTxId);
+      const tx =
+        activeKombelGroup?.primaryTx ||
+        kombelTransactions.find((t, idx) => (t.id || `${t.no_bku}-${idx}`) === selectedTxId);
       const blank = createBlankKombelState(key, tx);
       applyRecordToForm(blank);
       setKombelStore((prev) => {
         const next = { ...prev };
         delete next[key];
+        activeKombelGroup?.memberIds.forEach((mid) => {
+          delete next[mid];
+        });
         writeLS(schoolId, 'kombel_store_v2', next);
         return next;
       });
@@ -744,23 +1274,174 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
   };
 
   const handleApplyBkuKeterangan = () => {
-    const tx = kombelTransactions.find((t, idx) => (t.id || `${t.no_bku}-${idx}`) === selectedTxId);
+    const tx =
+      activeKombelGroup?.primaryTx ||
+      kombelTransactions.find((t, idx) => (t.id || `${t.no_bku}-${idx}`) === selectedTxId);
     if (!tx) return;
-    const uraian = tx.rincian_barang?.[0]?.uraian_barang || tx.keterangan || 'Komunitas Belajar';
-    setMateri(uraian);
-    setAiJudulInput(uraian);
-    setAgendaRapat(tx.keterangan || uraian);
-    setKegiatan(tx.keterangan || `Pekan Pembinaan: ${uraian}`);
+    const rawUraian = tx.rincian_barang?.[0]?.uraian_barang || tx.keterangan || 'Komunitas Belajar';
+    const cleanTema = activeKombelGroup?.cleanActivityTitle || stripConsumptionPrefixes(rawUraian) || rawUraian;
+    setMateri(cleanTema);
+    setAiJudulInput(cleanTema);
+    setAgendaRapat(cleanTema);
+    setKegiatan(cleanTema.toLowerCase().includes('kegiatan') || cleanTema.toLowerCase().includes('pekan') ? cleanTema : `Pekan Pembinaan: ${cleanTema}`);
+  };
+
+  // Ubah jumlah sesi kegiatan Kombel secara dinamis (memecah 1 grup belanja BKU menjadi beberapa pertemuan berbeda)
+  const handleSetSessionCount = (nextCountRaw: number) => {
+    if (!activeKombelGroup || readOnly) return;
+    const nextCount = Math.max(1, Math.min(12, Math.floor(nextCountRaw || 1)));
+    const baseKey = activeKombelGroup.baseGroupKey;
+
+    // Simpan perubahan form yang sedang aktif terlebih dahulu agar tidak hilang
+    const prevKey = getStorageKey(selectedTxId);
+    const prevFormData = getCurrentFormData(kombelStore[prevKey]?.status || 'draft');
+    if (prevFormData.isFilled) {
+      const updatedStore = {
+        ...kombelStore,
+        [prevKey]: {
+          ...prevFormData,
+          baseGroupKey: baseKey,
+          sessionIndex: activeKombelGroup.sessionIndex,
+          sessionCount: nextCount
+        }
+      };
+      setKombelStore(updatedStore);
+      writeLS(schoolId, 'kombel_store_v2', updatedStore);
+    }
+
+    const nextSplits = { ...(groupPrefs.sessionSplits || {}) };
+    if (nextCount <= 1) {
+      delete nextSplits[baseKey];
+    } else {
+      nextSplits[baseKey] = nextCount;
+    }
+    updateGroupPrefs({ ...groupPrefs, sessionSplits: nextSplits });
+
+    // Jika sesi aktif sekarang melebihi jumlah sesi baru, arahkan ke sesi terakhir yang valid
+    if (activeKombelGroup.sessionIndex > nextCount) {
+      const targetKey = nextCount <= 1 ? baseKey : `${baseKey}__sesi_${nextCount}`;
+      setSelectedTxId(targetKey);
+      const targetRec = kombelStore[targetKey];
+      if (targetRec?.isFilled) {
+        applyRecordToForm(targetRec);
+      } else {
+        applyRecordToForm(
+          createBlankKombelState(targetKey, activeKombelGroup.primaryTx, nextCount, nextCount)
+        );
+      }
+    }
+
+    setKombelSaveFeedback({
+      type: 'info',
+      message:
+        nextCount <= 1
+          ? 'Pembagian sesi dinonaktifkan (1 kegiatan Kombel penuh).'
+          : `Belanja BKU Kombel dibagi rata menjadi ${nextCount} sesi kegiatan berbeda.`
+    });
+    setTimeout(() => setKombelSaveFeedback(null), 3500);
+  };
+
+  // Pisahkan transaksi dalam grup aktif menjadi entri Kombel terpisah
+  const handleSplitActiveGroup = () => {
+    if (!activeKombelGroup || activeKombelGroup.memberIds.length <= 1) return;
+    const memberIds = activeKombelGroup.memberIds;
+    const memberSet = new Set(memberIds);
+
+    // Pindahkan data tersimpan grup ke transaksi pertama bila belum ada data terpisah
+    const groupRec = kombelStore[activeKombelGroup.baseGroupKey];
+    if (groupRec?.isFilled && !kombelStore[memberIds[0]]?.isFilled) {
+      const migrated: KombelDocRecord = {
+        ...groupRec,
+        txId: memberIds[0],
+        mergedTxIds: undefined
+      };
+      const nextStore = { ...kombelStore, [memberIds[0]]: migrated };
+      setKombelStore(nextStore);
+      writeLS(schoolId, 'kombel_store_v2', nextStore);
+    }
+
+    const nextSplit = Array.from(new Set([...groupPrefs.splitTxIds, ...memberIds]));
+    const nextManual = groupPrefs.manualGroups.filter(
+      (grp) => !grp.some((id) => memberSet.has(id))
+    );
+    const nextSessionSplits = { ...(groupPrefs.sessionSplits || {}) };
+    delete nextSessionSplits[activeKombelGroup.baseGroupKey];
+    updateGroupPrefs({
+      splitTxIds: nextSplit,
+      manualGroups: nextManual,
+      sessionSplits: nextSessionSplits
+    });
+    setSelectedTxId(memberIds[0]);
+    setKombelSaveFeedback({
+      type: 'info',
+      message: `${memberIds.length} transaksi BKU telah dipisahkan menjadi kegiatan Kombel tersendiri.`
+    });
+    setTimeout(() => setKombelSaveFeedback(null), 3500);
+  };
+
+  // Gabungkan grup/transaksi aktif dengan grup Kombel lain di bulan yang sama
+  const handleMergeWithGroup = (targetGroupKey: string) => {
+    if (!activeKombelGroup || !targetGroupKey) return;
+    const targetGroup = kombelGroups.find((g) => g.groupKey === targetGroupKey);
+    if (!targetGroup || targetGroup.baseGroupKey === activeKombelGroup.baseGroupKey) return;
+
+    const combinedIds = Array.from(
+      new Set([...activeKombelGroup.memberIds, ...targetGroup.memberIds])
+    );
+    const combinedSet = new Set(combinedIds);
+    const newGroupKey = `grp_${combinedIds.slice().sort().join('__')}`;
+
+    const existingActiveRec = findSavedRecordForGroup(activeKombelGroup, kombelStore);
+    const existingTargetRec = findSavedRecordForGroup(targetGroup, kombelStore);
+    const recToPreserve =
+      existingActiveRec?.isFilled
+        ? existingActiveRec
+        : existingTargetRec?.isFilled
+        ? existingTargetRec
+        : getCurrentFormData('draft');
+
+    if (recToPreserve?.isFilled) {
+      const nextStore = {
+        ...kombelStore,
+        [newGroupKey]: {
+          ...recToPreserve,
+          txId: newGroupKey,
+          mergedTxIds: combinedIds
+        }
+      };
+      setKombelStore(nextStore);
+      writeLS(schoolId, 'kombel_store_v2', nextStore);
+    }
+
+    const nextSplit = groupPrefs.splitTxIds.filter((id) => !combinedSet.has(id));
+    const nextManual = [
+      ...groupPrefs.manualGroups.filter((grp) => !grp.some((id) => combinedSet.has(id))),
+      combinedIds
+    ];
+    updateGroupPrefs({
+      splitTxIds: nextSplit,
+      manualGroups: nextManual,
+      sessionSplits: groupPrefs.sessionSplits || {}
+    });
+    setSelectedTxId(newGroupKey);
+    setKombelSaveFeedback({
+      type: 'info',
+      message: `${combinedIds.length} pembelanjaan BKU digabung menjadi 1 kegiatan Kombel.`
+    });
+    setTimeout(() => setKombelSaveFeedback(null), 3500);
   };
 
   const currentKey = getStorageKey(selectedTxId);
-  const currentKombelRecord = kombelStore[currentKey];
+  const currentKombelRecord =
+    selectedTxId === 'manual'
+      ? kombelStore[currentKey]
+      : findSavedRecordForGroup(activeKombelGroup, kombelStore);
   const currentKombelStatus: 'synced' | 'draft' | 'empty' =
     currentKombelRecord?.status === 'synced'
       ? 'synced'
       : currentKombelRecord?.isFilled
       ? 'draft'
-      : (materi?.trim() || aiJudulInput?.trim() || nPembukaan?.trim() || nIsi?.trim())
+      : (materi?.trim() || aiJudulInput?.trim() || nPembukaan?.trim() || nIsi?.trim() || dokumentasiList.length > 0)
       ? 'draft'
       : 'empty';
 
@@ -803,6 +1484,8 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
       setPdfTxt('');
       setPdfInfo('Belum ada file.');
       setGeneratedMateriData(null);
+      setDokumentasiList([]);
+      setFotoUploadError(null);
       setMateriStatus(null);
       setAiJudulInput('Implementasi Kurikulum Merdeka & Penguatan Komunitas Belajar (Kombel)');
     }
@@ -1118,22 +1801,26 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
     });
 
     const applyGeneratedMateriResult = (resJson: KombelMateriResponse) => {
-      const cleanJudul = resJson.judulResmi || rawJudul;
+      const cleanJudul = sanitizeKombelMateriText(resJson.judulResmi || rawJudul);
       const cleanIsi = formatSingleParagraphNoNumberingLocal(resJson.notula?.isiMateri || '');
+      const cleanMateriLengkap = sanitizeKombelMateriText(resJson.materiLengkap || '');
+      const cleanDeskripsi = sanitizeKombelMateriText(resJson.deskripsi || '');
+      const cleanRingkasan = sanitizeKombelMateriText(resJson.ringkasanMateri || '');
+      const cleanTujuan =
+        Array.isArray(resJson.tujuan) && resJson.tujuan.length > 0
+          ? resJson.tujuan.map((t) => sanitizeKombelMateriText(t)).filter(Boolean)
+          : [
+              'Memperdalam pemahaman konseptual dan implementatif pendidik mengenai topik pembinaan.',
+              'Merumuskan strategi pembelajaran yang adaptif bagi peserta didik di kelas.',
+              'Membangun budaya kolaborasi antarguru melalui berbagi praktik baik (best practices).'
+            ];
 
       setGeneratedMateriData({
         judulResmi: cleanJudul,
-        deskripsi: resJson.deskripsi || '',
-        tujuan:
-          Array.isArray(resJson.tujuan) && resJson.tujuan.length > 0
-            ? resJson.tujuan
-            : [
-                'Memperdalam pemahaman konseptual dan implementatif pendidik mengenai topik pembinaan.',
-                'Merumuskan strategi pembelajaran yang adaptif bagi peserta didik di kelas.',
-                'Membangun budaya kolaborasi antarguru melalui berbagi praktik baik (best practices).'
-              ],
-        materiLengkap: resJson.materiLengkap || '',
-        ringkasanMateri: resJson.ringkasanMateri || ''
+        deskripsi: cleanDeskripsi,
+        tujuan: cleanTujuan,
+        materiLengkap: cleanMateriLengkap,
+        ringkasanMateri: cleanRingkasan
       });
 
       // Sinkronisasi otomatis ke seluruh form dokumen
@@ -1142,10 +1829,10 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
         cleanJudul.toLowerCase().startsWith('pekan') ? cleanJudul : `Pekan Pembinaan: ${cleanJudul}`
       );
       setAgendaRapat(cleanJudul);
-      setNPembukaan(resJson.notula?.pembukaan || '');
+      setNPembukaan(sanitizeKombelMateriText(resJson.notula?.pembukaan || ''));
       setNIsi(cleanIsi);
-      setNPenutup(resJson.notula?.penutup || '');
-      setPdfTxt(resJson.materiLengkap || '');
+      setNPenutup(sanitizeKombelMateriText(resJson.notula?.penutup || ''));
+      setPdfTxt(cleanMateriLengkap);
 
       // Update susunan acara pada sesi materi
       setAcaraList((prevList) =>
@@ -1226,7 +1913,44 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
       'Merumuskan strategi pembelajaran yang adaptif bagi peserta didik di kelas.',
       'Membangun budaya kolaborasi antarguru melalui berbagi praktik baik (best practices).'
     ];
-    const naskah = generatedMateriData?.materiLengkap || pdfTxt || '';
+    const naskah = sanitizeKombelMateriText(generatedMateriData?.materiLengkap || pdfTxt || '');
+    const escapeHtmlStr = (s: string) =>
+      s
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    const formatWordLine = (line: string) => {
+      const escaped = escapeHtmlStr(line);
+      const labelMatch = escaped.match(/^((?:[0-9]+\.\s+|•\s+)?[A-Za-zÀ-ÿ0-9\s\/&(),.-]{2,48}:)\s*(.*)$/);
+      if (labelMatch && labelMatch[2]) {
+        return `<strong>${labelMatch[1]}</strong> ${labelMatch[2]}`;
+      }
+      return escaped;
+    };
+    const naskahHtml = naskah
+      .split('\n\n')
+      .map((block) => {
+        const lines = block
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean);
+        return lines
+          .map((line) => {
+            if (
+              /^PANDUAN\s*&\s*MATERI/i.test(line) ||
+              /^BAB\s+[IVXLC0-9]+[.:]/i.test(line) ||
+              (line === line.toUpperCase() && line.length > 4 && /[A-Z]/.test(line))
+            ) {
+              return `<h3 style="font-size: 11pt; font-weight: bold; margin: 12px 0 4px 0;">${escapeHtmlStr(line)}</h3>`;
+            }
+            if (line.startsWith('• ')) {
+              return `<p style="margin: 0 0 4px 16px; text-align: justify;">${formatWordLine(line)}</p>`;
+            }
+            return `<p>${formatWordLine(line)}</p>`;
+          })
+          .join('');
+      })
+      .join('');
 
     const htmlContent = `
       <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
@@ -1299,21 +2023,12 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
 
         <div class="section-title">A. TUJUAN KEGIATAN &amp; INDIKATOR CAPAIAN</div>
         <ul>
-          ${tujuanList.map((t) => `<li>${t}</li>`).join('')}
+          ${tujuanList.map((t) => `<li>${escapeHtmlStr(sanitizeKombelMateriText(t))}</li>`).join('')}
         </ul>
 
         <div class="section-title">B. URAIAN SUBSTANSI MATERI PEMBINAAN</div>
         <div>
-          ${naskah
-            .split('\n\n')
-            .map((par) => {
-              const trimmed = par.trim();
-              if (trimmed.startsWith('#') || trimmed.startsWith('BAB')) {
-                return `<h3 style="font-size: 11pt; font-weight: bold; margin: 12px 0 4px 0;">${trimmed.replace(/^[#\s]+/, '')}</h3>`;
-              }
-              return `<p>${trimmed.replace(/\n/g, '<br/>')}</p>`;
-            })
-            .join('')}
+          ${naskahHtml}
         </div>
 
         <table class="signature-table">
@@ -1448,7 +2163,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
 
   // Salin Teks Materi ke Clipboard
   const handleCopyMateri = async () => {
-    const textToCopy = generatedMateriData?.materiLengkap || pdfTxt || '';
+    const textToCopy = sanitizeKombelMateriText(generatedMateriData?.materiLengkap || pdfTxt || '');
     if (!textToCopy) return;
     try {
       await navigator.clipboard.writeText(textToCopy);
@@ -1519,6 +2234,97 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
     const updated = [...pegawaiList];
     updated[index][field] = value;
     setPegawaiList(updated);
+  };
+
+  // Foto Dokumentasi Kombel Handlers
+  const handleUploadKombelFotos = async (files: FileList | null, replaceIndex?: number) => {
+    if (!files || files.length === 0 || readOnly) return;
+    setFotoUploadError(null);
+    setIsUploadingFoto(true);
+
+    try {
+      const fileArray = Array.from(files);
+      const newItems: KombelFotoItem[] = [];
+
+      for (let i = 0; i < fileArray.length; i++) {
+        const file = fileArray[i];
+        const compressedDataUrl = await compressKombelPhoto(file);
+        const orderNum =
+          typeof replaceIndex === 'number' ? replaceIndex + 1 : dokumentasiList.length + i + 1;
+        newItems.push({
+          id: `kombel-foto-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+          dataUrl: compressedDataUrl,
+          caption: `Dokumentasi kegiatan ${kegiatan || materi || 'Komunitas Belajar'} (${orderNum})`
+        });
+      }
+
+      const updatedList =
+        typeof replaceIndex === 'number'
+          ? dokumentasiList.map((item, idx) =>
+              idx === replaceIndex
+                ? { ...newItems[0], caption: item.caption || newItems[0].caption }
+                : item
+            )
+          : [...dokumentasiList, ...newItems];
+
+      const key = getStorageKey(selectedTxId);
+      const nextRec: KombelDocRecord = {
+        ...getCurrentFormData(kombelStore[key]?.status || 'draft'),
+        isFilled: true,
+        dokumentasiList: updatedList,
+        updatedAt: new Date().toISOString()
+      };
+      const nextStore = { ...kombelStore, [key]: nextRec };
+      const estimatedBytes = new Blob([JSON.stringify(nextStore)]).size;
+
+      if (estimatedBytes > MAX_KOMBEL_STORE_BYTES) {
+        setFotoUploadError(
+          `Kapasitas total foto melebihi batas aman sinkronisasi Firebase (${Math.round(
+            estimatedBytes / 1024
+          )} KB / batas 850 KB). Hapus beberapa foto lama atau kurangi jumlah foto.`
+        );
+        return;
+      }
+
+      setDokumentasiList(updatedList);
+      setKombelStore(nextStore);
+      writeLS(schoolId, 'kombel_store_v2', nextStore);
+      setKombelSaveFeedback({
+        type: 'draft',
+        message:
+          typeof replaceIndex === 'number'
+            ? 'Foto dokumentasi Kombel berhasil diperbarui.'
+            : `${newItems.length} foto dokumentasi Kombel berhasil ditambahkan.`
+      });
+      setTimeout(() => setKombelSaveFeedback((prev) => (prev?.type === 'draft' ? null : prev)), 3500);
+    } catch (err: any) {
+      setFotoUploadError(err?.message || 'Gagal mengunggah foto dokumentasi.');
+    } finally {
+      setIsUploadingFoto(false);
+    }
+  };
+
+  const handleUpdateKombelFotoCaption = (idx: number, caption: string) => {
+    if (readOnly) return;
+    setDokumentasiList((prev) => prev.map((item, i) => (i === idx ? { ...item, caption } : item)));
+  };
+
+  const handleDeleteKombelFoto = (idx: number) => {
+    if (readOnly) return;
+    setFotoUploadError(null);
+    setDokumentasiList((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const handleMoveKombelFoto = (idx: number, direction: 'up' | 'down') => {
+    if (readOnly) return;
+    const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (targetIdx < 0 || targetIdx >= dokumentasiList.length) return;
+    setDokumentasiList((prev) => {
+      const copy = [...prev];
+      const [moved] = copy.splice(idx, 1);
+      copy.splice(targetIdx, 0, moved);
+      return copy;
+    });
   };
 
   // Render Kop Surat Resmi
@@ -1862,8 +2668,24 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
       'Mengidentifikasi kendala faktual di kelas dan merumuskan strategi pembelajaran adaptif.',
       'Membangun budaya kolaborasi antarguru melalui berbagi praktik baik (best practices).'
     ];
-    const displayNaskah = generatedMateriData?.materiLengkap || pdfTxt || '';
+    const displayNaskah = sanitizeKombelMateriText(generatedMateriData?.materiLengkap || pdfTxt || '');
     const narasumberName = aiNarasumberInput || (teachers.length > 0 ? teachers[0].nama : metadata.kepalaSekolah || 'Narasumber / Fasilitator');
+
+    const renderLabeledLine = (line: string) => {
+      const labelMatch = line.match(/^((?:[0-9]+\.\s+|•\s+)?[A-Za-zÀ-ÿ0-9\s\/&(),.-]{2,48}:)\s*(.*)$/);
+      if (labelMatch && labelMatch[2]) {
+        return (
+          <>
+            <strong className="font-semibold text-slate-900">{labelMatch[1]}</strong> {labelMatch[2]}
+          </>
+        );
+      }
+      return line;
+    };
+
+    const naskahLines = displayNaskah
+      ? displayNaskah.split('\n').map((l) => l.trimEnd())
+      : [];
 
     return (
       <div className="paper-doc w-full max-w-full box-border break-words text-black font-sans text-[10pt] leading-normal relative">
@@ -1942,7 +2764,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
           </p>
           <ul className="list-disc pl-5 space-y-1 text-[9pt] text-justify leading-relaxed break-words">
             {displayTujuan.map((t, idx) => (
-              <li key={idx}>{t}</li>
+              <li key={idx}>{sanitizeKombelMateriText(t)}</li>
             ))}
           </ul>
         </div>
@@ -1954,8 +2776,37 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
           </p>
 
           {displayNaskah ? (
-            <div className="text-[9pt] leading-relaxed text-justify space-y-2 whitespace-pre-wrap break-words font-sans">
-              {displayNaskah}
+            <div className="text-[9pt] leading-relaxed text-justify space-y-1.5 break-words font-sans">
+              {naskahLines.map((rawLine, idx) => {
+                const trimmed = rawLine.trim();
+                if (!trimmed) {
+                  return <div key={idx} className="h-1.5" />;
+                }
+                const isHeading =
+                  /^PANDUAN\s*&\s*MATERI/i.test(trimmed) ||
+                  /^BAB\s+[IVXLC0-9]+[.:]/i.test(trimmed) ||
+                  (trimmed === trimmed.toUpperCase() && trimmed.length > 4 && /[A-Z]/.test(trimmed));
+                if (isHeading) {
+                  return (
+                    <h4 key={idx} className="font-bold text-[9.5pt] text-slate-950 pt-2">
+                      {trimmed}
+                    </h4>
+                  );
+                }
+                const isSubBullet = rawLine.startsWith('   •') || trimmed.startsWith('• ');
+                if (isSubBullet) {
+                  return (
+                    <p key={idx} className={rawLine.startsWith('   ') ? 'pl-6 text-justify' : 'pl-3 text-justify'}>
+                      {renderLabeledLine(trimmed)}
+                    </p>
+                  );
+                }
+                return (
+                  <p key={idx} className="text-justify">
+                    {renderLabeledLine(trimmed)}
+                  </p>
+                );
+              })}
             </div>
           ) : (
             <div className="p-4 border border-dashed border-amber-300 bg-amber-50 rounded-xl text-center text-xs text-amber-800">
@@ -1980,6 +2831,204 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
             <div className="h-16"></div>
             <p className="font-bold underline">{narasumberName}</p>
             <p className="text-[9pt] font-mono">Pendidik / Penggerak Komunitas</p>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // 4c. Lembar Dokumentasi Foto Kegiatan Kombel
+  const renderDocDokumentasi = () => {
+    const displayJudul = materi || generatedMateriData?.judulResmi || kegiatan || 'Kegiatan Komunitas Belajar (Kombel)';
+    const narasumberName =
+      aiNarasumberInput ||
+      (teachers.length > 0 ? teachers[0].nama : metadata.kepalaSekolah || 'Narasumber / Fasilitator');
+
+    return (
+      <div className="paper-doc w-full max-w-full box-border break-words text-black font-sans text-[10pt] leading-normal relative">
+        {renderKop()}
+
+        <div className="text-center mb-4">
+          <h2 className="font-bold text-[12pt] uppercase tracking-wide underline">
+            DOKUMENTASI KEGIATAN KOMUNITAS BELAJAR (KOMBEL)
+          </h2>
+          <p className="font-bold text-[10pt] uppercase text-slate-900 mt-1 break-words">
+            {kegiatan || 'Pekan Pembinaan Rutin Pendidik & Tenaga Kependidikan'}
+          </p>
+          <p className="text-[9pt] text-slate-600 mt-0.5">
+            Tahun Pelajaran {tp} · {metadata.namaSekolah || 'Satuan Pendidikan'}
+          </p>
+        </div>
+
+        {/* Ringkasan Info Pertemuan */}
+        <div className="bg-slate-50 print:bg-white border border-slate-300 rounded-lg p-3 mb-4 text-[9pt]">
+          <table className="w-full table-fixed text-[9pt]">
+            <tbody>
+              <tr>
+                <td className="w-24 py-0.5 font-semibold text-slate-700 align-top">Hari / Tanggal</td>
+                <td className="py-0.5 break-words align-top">: {formatTglId(tanggal) || '-'}</td>
+                <td className="w-20 py-0.5 font-semibold text-slate-700 align-top">Waktu</td>
+                <td className="py-0.5 break-words align-top">: {waktu}</td>
+              </tr>
+              <tr>
+                <td className="py-0.5 font-semibold text-slate-700 align-top">Tempat</td>
+                <td className="py-0.5 break-words align-top">: {tempat}</td>
+                <td className="py-0.5 font-semibold text-slate-700 align-top">Narasumber</td>
+                <td className="py-0.5 font-bold break-words align-top">: {narasumberName}</td>
+              </tr>
+              <tr>
+                <td className="py-0.5 font-semibold text-slate-700 align-top">Topik / Materi</td>
+                <td className="py-0.5 break-words" colSpan={3}>
+                  : {displayJudul}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        {/* Toolbar Upload Cepat di Lembar Dokumentasi - No Print */}
+        {!readOnly && (
+          <div className="no-print mb-4 p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs text-emerald-950 font-semibold">
+              <Camera className="w-4 h-4 text-emerald-700" />
+              <span>Kelola Foto Dokumentasi Kombel ({dokumentasiList.length} foto)</span>
+            </div>
+            <label
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-white shadow-xs transition-colors ${
+                isUploadingFoto
+                  ? 'bg-slate-400 cursor-not-allowed'
+                  : 'bg-emerald-700 hover:bg-emerald-800 cursor-pointer'
+              }`}
+            >
+              {isUploadingFoto ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Plus className="w-3.5 h-3.5" />
+              )}
+              <span>{isUploadingFoto ? 'Memproses Foto...' : 'Tambah Foto Dokumentasi'}</span>
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                disabled={isUploadingFoto}
+                onChange={(e) => {
+                  handleUploadKombelFotos(e.target.files);
+                  e.target.value = '';
+                }}
+                className="hidden"
+              />
+            </label>
+          </div>
+        )}
+
+        {/* Grid Foto Dokumentasi */}
+        {dokumentasiList.length === 0 ? (
+          <div className="border border-dashed border-slate-300 rounded-xl p-6 bg-slate-50 print:bg-white text-center mb-6">
+            <div className="h-56 flex flex-col items-center justify-center gap-2 text-slate-500">
+              <Camera className="w-12 h-12 text-slate-400" />
+              <p className="text-xs font-bold uppercase text-slate-700">
+                Belum Ada Foto Dokumentasi Kegiatan Kombel
+              </p>
+              <p className="text-[10.5px] text-slate-500 max-w-md">
+                Unggah foto pelaksanaan kegiatan, diskusi guru, atau sesi pemaparan materi melalui tombol di atas atau bagian 7 pada panel form kiri.
+              </p>
+              {!readOnly && (
+                <label className="mt-2 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer shadow-xs no-print">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Upload Foto Dokumentasi</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    disabled={isUploadingFoto}
+                    onChange={(e) => {
+                      handleUploadKombelFotos(e.target.files);
+                      e.target.value = '';
+                    }}
+                    className="hidden"
+                  />
+                </label>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div
+            className={`grid gap-4 mb-6 ${
+              dokumentasiList.length === 1
+                ? 'grid-cols-1'
+                : 'grid-cols-1 sm:grid-cols-2 print:grid-cols-2'
+            }`}
+          >
+            {dokumentasiList.map((foto, idx) => (
+              <div
+                key={foto.id}
+                className="border border-slate-300 rounded-xl p-2.5 bg-slate-50 print:bg-white break-inside-avoid print:break-inside-avoid"
+              >
+                <div
+                  className={`${
+                    dokumentasiList.length === 1 ? 'h-64' : 'h-48'
+                  } bg-white border border-slate-200 rounded-lg relative overflow-hidden flex items-center justify-center`}
+                >
+                  <img
+                    src={foto.dataUrl}
+                    alt={foto.caption || `Dokumentasi Kombel ${idx + 1}`}
+                    className="w-full h-full object-contain"
+                    referrerPolicy="no-referrer"
+                  />
+                  {!readOnly && (
+                    <div className="absolute top-2 right-2 flex items-center gap-1 no-print">
+                      <label
+                        className="px-2 py-1 rounded bg-slate-900/80 hover:bg-slate-900 text-white text-[10px] font-sans font-semibold flex items-center gap-1 cursor-pointer"
+                        title="Ganti foto ini"
+                      >
+                        <Upload className="w-3 h-3" />
+                        <span>Ganti</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          disabled={isUploadingFoto}
+                          onChange={(e) => {
+                            handleUploadKombelFotos(e.target.files, idx);
+                            e.target.value = '';
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteKombelFoto(idx)}
+                        className="p-1 rounded bg-rose-600/90 hover:bg-rose-700 text-white cursor-pointer"
+                        title="Hapus foto ini"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <p className="text-center text-[9pt] font-semibold mt-2 text-slate-800 break-words">
+                  Foto {idx + 1}: {foto.caption || `Dokumentasi kegiatan ${displayJudul}`}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Tanda Tangan Dokumen Dokumentasi */}
+        <div className="grid grid-cols-2 gap-4 text-center mt-8 text-[9.5pt] pt-4 border-t border-slate-300 break-inside-avoid print:break-inside-avoid">
+          <div>
+            <p>Mengetahui,</p>
+            <p className="font-bold">Kepala Sekolah</p>
+            <div className="h-16"></div>
+            <p className="font-bold underline">{kepsek}</p>
+            <p className="text-[9pt] font-mono">NIP. {kepNip}</p>
+          </div>
+
+          <div>
+            <p>{kota}, {formatTglId(tanggal)}</p>
+            <p className="font-bold">Notulen / Koordinator Kombel</p>
+            <div className="h-16"></div>
+            <p className="font-bold underline">{notulen}</p>
+            <p className="text-[9pt] font-mono">{notulenNip ? `NIP. ${notulenNip}` : 'NIP. -'}</p>
           </div>
         </div>
       </div>
@@ -2169,7 +3218,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
                   Pilih Transaksi Komunitas Belajar (Kombel)
                 </span>
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold border border-emerald-300">
-                  {activeMonthName} 2026 ({kombelTransactions.length} transaksi)
+                  {activeMonthName} 2026 ({kombelGroups.length} kegiatan · {kombelTransactions.length} BKU)
                 </span>
                 {/* Status Mode Badge: Tersimpan di Firebase vs Draft vs Belum Diisi */}
                 {currentKombelStatus === 'synced' ? (
@@ -2190,7 +3239,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
                 )}
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Pilih Kombel yang ingin diisi. Setiap pilihan memiliki form independen; item belum diisi akan bersih/blank secara otomatis.
+                Belanja konsumsi Kombel pada tanggal &amp; kegiatan yang sama (Makan/Minum &amp; Snack) otomatis digabung menjadi 1 kegiatan SPJ.
               </p>
             </div>
           </div>
@@ -2236,10 +3285,10 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
           </div>
         </div>
 
-        {/* Dropdown Menu Pemilih Kombel dengan Indikator Status Tiap Item */}
+        {/* Dropdown Menu Pemilih Kombel dengan Pengelompokan Kegiatan */}
         <div className="relative">
           <select
-            value={selectedTxId}
+            value={activeKombelGroup ? activeKombelGroup.groupKey : 'manual'}
             onChange={(e) => handleSelectKombelTx(e.target.value)}
             className="w-full text-xs sm:text-[13px] font-semibold px-3.5 py-2.5 bg-white border border-emerald-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 shadow-2xs cursor-pointer text-slate-800"
           >
@@ -2258,24 +3307,181 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
                 </option>
               );
             })()}
-            {kombelTransactions.map((tx, idx) => {
-              const txId = tx.id || `${tx.no_bku}-${idx}`;
-              const rec = kombelStore[txId];
+            {kombelGroups.map((grp) => {
+              const rec = findSavedRecordForGroup(grp, kombelStore);
               const tag =
                 rec?.status === 'synced'
                   ? '[🟢 Tersimpan]'
                   : rec?.isFilled
                   ? '[🟡 Draft]'
                   : '[⚪ Belum Diisi]';
-              const uraian = tx.rincian_barang?.[0]?.uraian_barang || tx.keterangan || 'Kegiatan Komunitas Belajar';
               return (
-                <option key={txId} value={txId}>
-                  {tag} {tx.no_bku} • {tx.tanggal} • {uraian.slice(0, 36)}... (Rp {tx.total_pengeluaran_bku.toLocaleString('id-ID')})
+                <option key={grp.groupKey} value={grp.groupKey}>
+                  {tag} {grp.noBkuLabel} • {grp.tanggal} • {grp.displayLabel.slice(0, 52)} (Alokasi Rp {grp.allocatedNominal.toLocaleString('id-ID')})
                 </option>
               );
             })}
           </select>
         </div>
+
+        {/* Rincian Pembelanjaan BKU, Pembagian Rata ke Beberapa Sesi Kegiatan & Kontrol Pisah/Gabung */}
+        {activeKombelGroup && (
+          <div className="p-3 bg-white/95 border border-emerald-200 rounded-xl space-y-2.5 text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-800">
+                <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-900 font-bold">
+                  {activeKombelGroup.transactions.length} Pembelanjaan BKU
+                </span>
+                {activeKombelGroup.sessionCount > 1 && (
+                  <span className="px-2 py-0.5 rounded-md bg-teal-700 text-white font-bold">
+                    Sesi {activeKombelGroup.sessionIndex} dari {activeKombelGroup.sessionCount}
+                  </span>
+                )}
+                <span>
+                  Alokasi Sesi Ini:{' '}
+                  <strong className="text-emerald-800">
+                    Rp {activeKombelGroup.allocatedNominal.toLocaleString('id-ID')}
+                  </strong>
+                  {activeKombelGroup.sessionCount > 1 && (
+                    <span className="text-slate-500 font-normal ml-1">
+                      (Total BKU: Rp {activeKombelGroup.totalNominal.toLocaleString('id-ID')})
+                    </span>
+                  )}
+                </span>
+              </div>
+
+              {!readOnly && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {/* Pengaturan Dinamis Bagi Menjadi N Sesi Kegiatan */}
+                  <div className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50 border border-emerald-300 rounded-lg">
+                    <Layers className="w-3 h-3 text-emerald-700 shrink-0" />
+                    <span className="font-semibold text-emerald-950">Bagi jadi:</span>
+                    <button
+                      type="button"
+                      disabled={activeKombelGroup.sessionCount <= 1}
+                      onClick={() => handleSetSessionCount(activeKombelGroup.sessionCount - 1)}
+                      className="w-5 h-5 inline-flex items-center justify-center rounded bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100 disabled:opacity-40 cursor-pointer"
+                      title="Kurangi jumlah kegiatan"
+                    >
+                      <Minus className="w-3 h-3" />
+                    </button>
+                    <span className="font-mono font-bold text-emerald-900 min-w-[18px] text-center">
+                      {activeKombelGroup.sessionCount}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={activeKombelGroup.sessionCount >= 12}
+                      onClick={() => handleSetSessionCount(activeKombelGroup.sessionCount + 1)}
+                      className="w-5 h-5 inline-flex items-center justify-center rounded bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100 disabled:opacity-40 cursor-pointer"
+                      title="Tambah jumlah kegiatan (bagi rata porsi box & nominal)"
+                    >
+                      <Plus className="w-3 h-3" />
+                    </button>
+                    <span className="text-emerald-800 font-medium">kegiatan</span>
+                  </div>
+
+                  {activeKombelGroup.transactions.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={handleSplitActiveGroup}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg font-semibold transition-colors cursor-pointer"
+                      title="Pisahkan pembelanjaan ini menjadi kegiatan Kombel tersendiri"
+                    >
+                      <Unlink className="w-3 h-3" />
+                      <span>Pisahkan BKU</span>
+                    </button>
+                  )}
+
+                  {kombelGroups.some((g) => g.baseGroupKey !== activeKombelGroup.baseGroupKey) && (
+                    <div className="inline-flex items-center gap-1">
+                      <Link2 className="w-3 h-3 text-emerald-700 shrink-0" />
+                      <select
+                        value=""
+                        onChange={(e) => {
+                          if (e.target.value) handleMergeWithGroup(e.target.value);
+                        }}
+                        className="px-2 py-1 bg-slate-50 hover:bg-slate-100 border border-slate-300 rounded-lg text-[11px] font-semibold text-slate-700 cursor-pointer max-w-[200px]"
+                        title="Gabungkan kegiatan ini dengan pembelanjaan BKU Kombel lainnya"
+                      >
+                        <option value="">+ Gabungkan BKU...</option>
+                        {Array.from(
+                          new Map(
+                            kombelGroups
+                              .filter((g) => g.baseGroupKey !== activeKombelGroup.baseGroupKey)
+                              .map((g) => [g.baseGroupKey, g])
+                          ).values()
+                        ).map((g) => (
+                          <option key={g.groupKey} value={g.groupKey}>
+                            {g.noBkuLabel} ({g.tanggal}) - {g.cleanActivityTitle.slice(0, 26)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Navigasi Cepat Antar Sesi (Jika Dibagi > 1 Kegiatan) */}
+            {activeKombelGroup.sessionCount > 1 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-emerald-100">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10.5px] font-semibold text-slate-600">Pilih Sesi:</span>
+                  {kombelGroups
+                    .filter((g) => g.baseGroupKey === activeKombelGroup.baseGroupKey)
+                    .map((sessGrp) => {
+                      const isCurrent = sessGrp.groupKey === activeKombelGroup.groupKey;
+                      const sessRec = findSavedRecordForGroup(sessGrp, kombelStore);
+                      return (
+                        <button
+                          key={sessGrp.groupKey}
+                          type="button"
+                          onClick={() => handleSelectKombelTx(sessGrp.groupKey)}
+                          className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold border transition-all cursor-pointer ${
+                            isCurrent
+                              ? 'bg-emerald-700 text-white border-emerald-700 shadow-2xs'
+                              : sessRec?.isFilled
+                              ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-300'
+                              : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-300'
+                          }`}
+                        >
+                          Sesi {sessGrp.sessionIndex}
+                          {sessRec?.status === 'synced' ? ' ✓' : sessRec?.isFilled ? ' •' : ''}
+                        </button>
+                      );
+                    })}
+                </div>
+                <span className="text-[10px] text-slate-500 italic">
+                  Atur Tanggal, Waktu &amp; Materi masing-masing sesi pada form di bawah.
+                </span>
+              </div>
+            )}
+
+            {/* Rincian Porsi Pembagian Rata Konsumsi Sesi Ini */}
+            <div className="flex flex-wrap gap-1.5">
+              {activeKombelGroup.allocatedItems.map((item, i) => (
+                <span
+                  key={`${item.noBku}-${i}`}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 border border-slate-200 text-[10.5px]"
+                >
+                  <strong className="font-mono text-emerald-800">{item.noBku}</strong>
+                  <span>· {item.uraian}</span>
+                  {item.allocatedVolume !== null && (
+                    <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-900 font-bold font-mono">
+                      {item.allocatedVolume} {item.satuan}
+                      {activeKombelGroup.sessionCount > 1 && item.totalVolume !== null
+                        ? ` / ${item.totalVolume}`
+                        : ''}
+                    </span>
+                  )}
+                  <span className="font-mono text-slate-600">
+                    (Rp {item.allocatedNominal.toLocaleString('id-ID')})
+                  </span>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Notifikasi / Feedback Penyimpanan */}
         {kombelSaveFeedback && (
@@ -3153,6 +4359,156 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
                 </div>
               </div>
             </details>
+
+            <details open className="border-t border-slate-100 pt-3">
+              <summary className="font-bold text-sm text-slate-900 cursor-pointer select-none py-1 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span>7. Dokumentasi Kegiatan Kombel</span>
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold border border-emerald-300">
+                    {dokumentasiList.length} foto
+                  </span>
+                </div>
+                <ChevronDown className="w-4 h-4 text-slate-400" />
+              </summary>
+              <div className="pt-2 space-y-2.5 text-xs">
+                <p className="text-[10.5px] text-slate-500 leading-snug">
+                  Unggah foto dokumentasi kegiatan Kombel (bisa memilih banyak foto sekaligus). Foto dikompresi otomatis agar ringan dicetak dan aman tersinkron ke Firebase.
+                </p>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <label
+                    className={`flex-1 min-w-[170px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-white shadow-xs transition-colors ${
+                      readOnly || isUploadingFoto
+                        ? 'bg-slate-400 cursor-not-allowed'
+                        : 'bg-emerald-700 hover:bg-emerald-800 cursor-pointer'
+                    }`}
+                  >
+                    {isUploadingFoto ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Mengompresi Foto...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Camera className="w-3.5 h-3.5" />
+                        <span>+ Tambah Foto Dokumentasi</span>
+                      </>
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      disabled={readOnly || isUploadingFoto}
+                      onChange={(e) => {
+                        handleUploadKombelFotos(e.target.files);
+                        e.target.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={() => setCurrentDocTab('dokumentasi')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-xl text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+                  >
+                    <Camera className="w-3.5 h-3.5 text-emerald-700" />
+                    <span>Lihat Lembar</span>
+                  </button>
+                </div>
+
+                {fotoUploadError && (
+                  <div className="p-2.5 rounded-xl bg-red-50 border border-red-300 text-red-900 text-[11px] flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                    <span>{fotoUploadError}</span>
+                  </div>
+                )}
+
+                {dokumentasiList.length === 0 ? (
+                  <div className="p-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 text-center text-[11px] text-slate-500">
+                    Belum ada foto dokumentasi terpasang untuk kegiatan Kombel ini.
+                  </div>
+                ) : (
+                  <div className="space-y-2 max-h-80 overflow-y-auto pr-0.5">
+                    {dokumentasiList.map((foto, idx) => (
+                      <div
+                        key={foto.id}
+                        className="p-2 border border-slate-200 rounded-xl bg-slate-50 flex items-start gap-2.5"
+                      >
+                        <div className="w-16 h-14 rounded-lg border border-slate-200 bg-white overflow-hidden shrink-0 flex items-center justify-center">
+                          <img
+                            src={foto.dataUrl}
+                            alt={foto.caption || `Foto ${idx + 1}`}
+                            className="w-full h-full object-cover"
+                            referrerPolicy="no-referrer"
+                          />
+                        </div>
+                        <div className="flex-1 min-w-0 space-y-1.5">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[10px] font-bold text-emerald-800 uppercase">
+                              Foto {idx + 1}
+                            </span>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={readOnly || idx === 0}
+                                onClick={() => handleMoveKombelFoto(idx, 'up')}
+                                className="p-1 rounded bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                                title="Geser naik"
+                              >
+                                <ArrowUp className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={readOnly || idx === dokumentasiList.length - 1}
+                                onClick={() => handleMoveKombelFoto(idx, 'down')}
+                                className="p-1 rounded bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                                title="Geser turun"
+                              >
+                                <ArrowDown className="w-3 h-3" />
+                              </button>
+                              <label
+                                className="p-1 rounded bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer"
+                                title="Ganti foto ini"
+                              >
+                                <Upload className="w-3 h-3" />
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  disabled={readOnly || isUploadingFoto}
+                                  onChange={(e) => {
+                                    handleUploadKombelFotos(e.target.files, idx);
+                                    e.target.value = '';
+                                  }}
+                                  className="hidden"
+                                />
+                              </label>
+                              <button
+                                type="button"
+                                disabled={readOnly}
+                                onClick={() => handleDeleteKombelFoto(idx)}
+                                className="p-1 rounded bg-white border border-red-200 text-red-600 hover:bg-red-50 cursor-pointer"
+                                title="Hapus foto"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                          <input
+                            type="text"
+                            value={foto.caption}
+                            disabled={readOnly}
+                            onChange={(e) => handleUpdateKombelFotoCaption(idx, e.target.value)}
+                            placeholder={`Keterangan Foto ${idx + 1}...`}
+                            className="w-full px-2 py-1 border border-slate-300 rounded-lg bg-white text-[11px]"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </details>
           </div>
         </section>
 
@@ -3217,6 +4573,28 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
               )}
             </button>
             <button
+              onClick={() => setCurrentDocTab('dokumentasi')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-xl border transition-all cursor-pointer flex items-center gap-1.5 ${
+                currentDocTab === 'dokumentasi'
+                  ? 'bg-emerald-700 text-white border-emerald-700 shadow-2xs'
+                  : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+              }`}
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>Dokumentasi</span>
+              {dokumentasiList.length > 0 && (
+                <span
+                  className={`px-1.5 py-0.2 rounded text-[9px] font-bold ${
+                    currentDocTab === 'dokumentasi'
+                      ? 'bg-emerald-900 text-emerald-100'
+                      : 'bg-emerald-100 text-emerald-800'
+                  }`}
+                >
+                  {dokumentasiList.length}
+                </span>
+              )}
+            </button>
+            <button
               onClick={() => setCurrentDocTab('all')}
               className={`px-3 py-1.5 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
                 currentDocTab === 'all'
@@ -3224,7 +4602,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
                   : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
               }`}
             >
-              Cetak Semua (5 Lembar)
+              Cetak Semua (6 Lembar)
             </button>
             <button
               onClick={() => setCurrentDocTab('ana')}
@@ -3273,8 +4651,15 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
 
             {/* Tab: Materi Pembinaan & Modul Kombel */}
             {(currentDocTab === 'materi' || currentDocTab === 'all') && (
-              <div className="paper bg-white text-black p-8 sm:p-10 shadow-md border border-slate-300 rounded-xl mb-6 mx-auto w-full max-w-[210mm] print:max-w-none print:w-full print:shadow-none print:border-none print:rounded-none print:p-0 print:m-0 print:mb-0">
+              <div className={`paper bg-white text-black p-8 sm:p-10 shadow-md border border-slate-300 rounded-xl mb-6 mx-auto w-full max-w-[210mm] print:max-w-none print:w-full print:shadow-none print:border-none print:rounded-none print:p-0 print:m-0 print:mb-0 ${currentDocTab === 'all' ? 'print:page-break-after-always' : ''}`}>
                 {renderDocMateri()}
+              </div>
+            )}
+
+            {/* Tab: Dokumentasi Foto Kegiatan Kombel */}
+            {(currentDocTab === 'dokumentasi' || currentDocTab === 'all') && (
+              <div className="paper bg-white text-black p-8 sm:p-10 shadow-md border border-slate-300 rounded-xl mb-6 mx-auto w-full max-w-[210mm] print:max-w-none print:w-full print:shadow-none print:border-none print:rounded-none print:p-0 print:m-0 print:mb-0">
+                {renderDocDokumentasi()}
               </div>
             )}
           </div>

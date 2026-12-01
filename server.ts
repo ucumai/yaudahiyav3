@@ -177,10 +177,36 @@ function synthesizeNotulaFromMaterial(
   return { pembukaan, isiMateri, penutup };
 }
 
+// Helper: Strip Markdown formatting characters (#, **, *, ---) for clean official document output
+function sanitizeMateriText(text: string): string {
+  if (!text) return '';
+  const cleanedLines = text
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .filter((line) => !/^\s*([-*_])\1{2,}\s*$/.test(line))
+    .map((line) =>
+      line
+        .replace(/^\s*#{1,6}\s*/g, '')
+        .replace(/\s+#{1,6}\s*$/g, '')
+        .replace(/^(\s*)\*\s+/g, '$1• ')
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/\*([^*]+)\*/g, '$1')
+        .replace(/__([^_]+)__/g, '$1')
+        .replace(/\*+/g, '')
+        .replace(/#/g, '')
+        .replace(/\s+$/g, '')
+    );
+
+  return cleanedLines
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 // Helper: Ensure text is strictly one cohesive paragraph without any numbering
 function ensureSingleParagraphNoNumbering(text: string): string {
   if (!text) return '';
-  const lines = text
+  const lines = sanitizeMateriText(text)
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean)
@@ -222,41 +248,39 @@ function synthesizeKombelMaterialAndNotula(
   ];
 
   const materiLengkap = `
-# PANDUAN & MATERI KOMUNITAS BELAJAR (KOMBEL)
-## ${judulResmi.toUpperCase()}
-**Satuan Pendidikan:** ${cleanSekolah}  
-**Narasumber / Fasilitator:** ${cleanNarasumber}  
-**Sasaran Peserta:** ${cleanSasaran}  
-**Fokus Utama:** ${cleanFokus}  
+PANDUAN & MATERI KOMUNITAS BELAJAR (KOMBEL)
+${judulResmi.toUpperCase()}
+Satuan Pendidikan: ${cleanSekolah}
+Narasumber / Fasilitator: ${cleanNarasumber}
+Sasaran Peserta: ${cleanSasaran}
+Fokus Utama: ${cleanFokus}
 
----
-
-### BAB I. PENDAHULUAN & URGENSI KEGIATAN
+BAB I. PENDAHULUAN & URGENSI KEGIATAN
 Komunitas Belajar (Kombel) merupakan wadah strategis bagi para pendidik untuk saling belajar, berefleksi, dan berkolaborasi dalam menyelesaikan permasalahan pembelajaran nyata di kelas. Pembahasan mengenai "${judulResmi}" diselenggarakan atas dasar kebutuhan peningkatan kapasitas guru dalam mengadaptasi kurikulum yang berpusat pada peserta didik. Di tengah dinamika transformasi pendidikan saat ini, guru dituntut tidak hanya menguasai konten keilmuan, tetapi juga memiliki kepekaan pedagogis dalam memfasilitasi keragaman gaya belajar, minat, dan kesiapan murid secara inklusif.
 
-### BAB II. LANDASAN REGULASI & PRINSIP PEDAGOGIS
-1. **Regulasi Kurikulum:** Permendikbudristek tentang Standar Proses dan Kurikulum Merdeka yang menekankan kemerdekaan berpikir, pembelajaran bermakna, dan iklim sekolah yang aman, inklusif, dan membahagiakan.
-2. **Prinsip Pembelajaran Berdiferensiasi:** Guru memetakan profil belajar siswa berdasarkan kesiapan belajar (readiness), minat (interest), dan profil belajar (learning profile) melalui asesmen awal/diagnostik yang objektif.
-3. **Pemanfaatan Ekosistem Digital:** Mengintegrasikan platform edukasi nasional (PMM, akun Belajar.id) dan teknologi cerdas guna mendukung diversifikasi sumber dan media ajar interaktif.
+BAB II. LANDASAN REGULASI & PRINSIP PEDAGOGIS
+1. Regulasi Kurikulum: Permendikbudristek tentang Standar Proses dan Kurikulum Merdeka yang menekankan kemerdekaan berpikir, pembelajaran bermakna, dan iklim sekolah yang aman, inklusif, dan membahagiakan.
+2. Prinsip Pembelajaran Berdiferensiasi: Guru memetakan profil belajar siswa berdasarkan kesiapan belajar (readiness), minat (interest), dan profil belajar (learning profile) melalui asesmen awal/diagnostik yang objektif.
+3. Pemanfaatan Ekosistem Digital: Mengintegrasikan platform edukasi nasional (PMM, akun Belajar.id) dan teknologi cerdas guna mendukung diversifikasi sumber dan media ajar interaktif.
 
-### BAB III. POKOK SUBSTANSI & PEMBAHASAN MATERI INTI
-1. **Pemetaan Kebutuhan Belajar:** Melakukan identifikasi kendala siswa secara berkala menggunakan instrumen asesmen formatif sederhana yang langsung dapat ditindaklanjuti.
-2. **Diferensiasi Konten, Proses, dan Produk:**
-   - *Diferensiasi Konten:* Menyediakan bahan belajar berjenjang (visual, audio, kinestetik) agar seluruh siswa dapat mengakses materi sesuai tingkat kemampuannya.
-   - *Diferensiasi Proses:* Menerapkan variasi scaffolding, kerja kelompok berjenjang, dan pendampingan individu untuk kelompok yang membutuhkan bimbingan intensif.
-   - *Diferensiasi Produk:* Memberikan keleluasaan bagi murid untuk mendemonstrasikan pemahaman materi lewat berbagai karya otentik (infografis, presentasi lisan, model fisik, atau video singkat).
-3. **Pengelolaan Budaya Positif di Kelas:** Menumbuhkan kesepakatan kelas bersama, komunikasi asertif, dan disiplin positif yang memotivasi motivasi intrinsik anak.
+BAB III. POKOK SUBSTANSI & PEMBAHASAN MATERI INTI
+1. Pemetaan Kebutuhan Belajar: Melakukan identifikasi kendala siswa secara berkala menggunakan instrumen asesmen formatif sederhana yang langsung dapat ditindaklanjuti.
+2. Diferensiasi Konten, Proses, dan Produk:
+   • Diferensiasi Konten: Menyediakan bahan belajar berjenjang (visual, audio, kinestetik) agar seluruh siswa dapat mengakses materi sesuai tingkat kemampuannya.
+   • Diferensiasi Proses: Menerapkan variasi scaffolding, kerja kelompok berjenjang, dan pendampingan individu untuk kelompok yang membutuhkan bimbingan intensif.
+   • Diferensiasi Produk: Memberikan keleluasaan bagi murid untuk mendemonstrasikan pemahaman materi lewat berbagai karya otentik (infografis, presentasi lisan, model fisik, atau video singkat).
+3. Pengelolaan Budaya Positif di Kelas: Menumbuhkan kesepakatan kelas bersama, komunikasi asertif, dan disiplin positif yang memotivasi motivasi intrinsik anak.
 
-### BAB IV. STRATEGI IMPLEMENTASI & AKSI NYATA DI SEKOLAH
+BAB IV. STRATEGI IMPLEMENTASI & AKSI NYATA DI SEKOLAH
 Untuk merealisasikan materi pembinaan ini di kelas, setiap pendidik di ${cleanSekolah} diarahkan menerapkan tahapan:
-- **Perencanaan (Plan):** Merevisi modul ajar mingguan dengan menyisipkan rubrik asesmen formatif dan rencana diferensiasi yang terukur.
-- **Pelaksanaan (Do):** Mempraktikkan skenario pembelajaran aktif berbasis inquiry, project-based learning (PjBL), atau problem solving kontekstual.
-- **Pengamatan & Refleksi (Check/Reflect):** Mengobservasi keterlibatan murid dan mencatat umpan balik sebagai bahan perbaikan siklus berikutnya.
+• Perencanaan (Plan): Merevisi modul ajar mingguan dengan menyisipkan rubrik asesmen formatif dan rencana diferensiasi yang terukur.
+• Pelaksanaan (Do): Mempraktikkan skenario pembelajaran aktif berbasis inquiry, project-based learning (PjBL), atau problem solving kontekstual.
+• Pengamatan & Refleksi (Check/Reflect): Mengobservasi keterlibatan murid dan mencatat umpan balik sebagai bahan perbaikan siklus berikutnya.
 
-### BAB V. LEMBAR REFLEKSI & RENCANA TINDAK LANJUT (RTL)
-- *Refleksi Pribadi Guru:* Hal baru apa yang paling mendesak untuk segera diterapkan di kelas saya setelah pembinaan ini?
-- *Rencana Aksi Kolaboratif:* Penjadwalan rekan sejawat (peer observation) untuk saling memberikan umpan balik konstruktif terhadap praktik ajar di kelas.
-- *Komitmen Diseminasi:* Menghasilkan minimal 1 bukti karya aksi nyata yang dipublikasikan pada Platform Merdeka Mengajar (PMM) atau didokumentasikan dalam portofolio sekolah.
+BAB V. LEMBAR REFLEKSI & RENCANA TINDAK LANJUT (RTL)
+• Refleksi Pribadi Guru: Hal baru apa yang paling mendesak untuk segera diterapkan di kelas saya setelah pembinaan ini?
+• Rencana Aksi Kolaboratif: Penjadwalan rekan sejawat (peer observation) untuk saling memberikan umpan balik konstruktif terhadap praktik ajar di kelas.
+• Komitmen Diseminasi: Menghasilkan minimal 1 bukti karya aksi nyata yang dipublikasikan pada Platform Merdeka Mengajar (PMM) atau didokumentasikan dalam portofolio sekolah.
 `.trim();
 
   // ATURAN KEDINASAN: 1 paragraf utuh narasi, DILARANG KERAS ADA NUMBERING
@@ -323,8 +347,8 @@ Instruksi Output (WAJIB DIPENUHI):
 1. "judulResmi": Judul resmi materi kedinasan yang baku, berbobot, dan menarik (mis. "Peningkatan Kompetensi Guru dalam ...").
 2. "deskripsi": Ringkasan eksekutif 2-3 kalimat mengenai materi ini.
 3. "tujuan": Array berisi 3-4 butir tujuan terukur pembinaan guru.
-4. "materiLengkap": Materi pembelajaran Komunitas Belajar (Kombel) LENGKAP dan MENDALAM dalam format teks berstruktur (menggunakan judul bab BAB I s/d BAB V yang memuat: Pendahuluan & Urgensi, Landasan Teori & Kurikulum Merdeka, Pokok Pembahasan Inti Praktis, Panduan Implementasi Aksi Nyata Guru di Kelas, serta Lembar Diskusi Refleksi & RTL). Tuliskan secara berbobot dan panjang agar dapat diunduh sebagai modul pelatihan resmi guru sekolah.
-5. "ringkasanMateri": Ringkasan 1 paragraf substansi materi.
+4. "materiLengkap": Materi pembelajaran Komunitas Belajar (Kombel) LENGKAP dan MENDALAM dalam format teks bersih tata naskah dinas (menggunakan judul bab BAB I s/d BAB V yang memuat: Pendahuluan & Urgensi, Landasan Teori & Kurikulum Merdeka, Pokok Pembahasan Inti Praktis, Panduan Implementasi Aksi Nyata Guru di Kelas, serta Lembar Diskusi Refleksi & RTL). DILARANG KERAS menggunakan simbol Markdown apa pun seperti #, ##, ###, **, *, atau ---. Gunakan huruf biasa yang rapi atau simbol bullet • untuk sub-poin.
+5. "ringkasanMateri": Ringkasan 1 paragraf substansi materi tanpa simbol Markdown.
 6. "notula":
    - "pembukaan": Paragraf pembukaan rapat resmi kedinasan (pembacaan doa, pengantar moderator/kepala sekolah, urgensi kegiatan).
    - "isiMateri": Uraian pokok penyampaian materi narasumber dan dinamika pembahasan guru dalam TEPAT SATU PARAGRAF UTUH (single paragraph), mengalir naratif, formal. DILARANG KERAS MENGGUNAKAN NUMBERING ATAU BULLET POINTS SAMA SEKALI (JANGAN ADA 1., 2., a., b., dsb.).
@@ -337,7 +361,7 @@ Instruksi Output (WAJIB DIPENUHI):
 
     const schemaConfig = {
       systemInstruction:
-        'Anda adalah instruktur ahli dinas pendidikan dan fasilitator Komunitas Belajar (Kombel). Hasilkan materi pembinaan guru yang lengkap, kaya substansi akademis dan praktis, serta susun notula kedinasan yang formal dan berbobot. Pada notula.isiMateri, WAJIB tepat 1 paragraf narasi mengalir tanpa penomoran/numbering atau bullet points sama sekali.',
+        'Anda adalah instruktur ahli dinas pendidikan dan fasilitator Komunitas Belajar (Kombel). Hasilkan materi pembinaan guru yang lengkap, kaya substansi akademis dan praktis, serta susun notula kedinasan yang formal dan berbobot. DILARANG KERAS menggunakan tanda Markdown (#, ##, ###, **, *, atau ---) pada semua teks output. Pada notula.isiMateri, WAJIB tepat 1 paragraf narasi mengalir tanpa penomoran/numbering atau bullet points sama sekali.',
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
@@ -410,15 +434,17 @@ Instruksi Output (WAJIB DIPENUHI):
 
     return res.json({
       success: true,
-      judulResmi: result.judulResmi || cleanJudul,
-      deskripsi: result.deskripsi || '',
-      tujuan: Array.isArray(result.tujuan) ? result.tujuan : [],
-      materiLengkap: result.materiLengkap || '',
-      ringkasanMateri: result.ringkasanMateri || '',
+      judulResmi: sanitizeMateriText(result.judulResmi || cleanJudul),
+      deskripsi: sanitizeMateriText(result.deskripsi || ''),
+      tujuan: Array.isArray(result.tujuan)
+        ? result.tujuan.map((item: any) => sanitizeMateriText(String(item || ''))).filter(Boolean)
+        : [],
+      materiLengkap: sanitizeMateriText(result.materiLengkap || ''),
+      ringkasanMateri: sanitizeMateriText(result.ringkasanMateri || ''),
       notula: {
-        pembukaan: result.notula?.pembukaan || '',
+        pembukaan: sanitizeMateriText(result.notula?.pembukaan || ''),
         isiMateri: safeIsiMateri,
-        penutup: result.notula?.penutup || '',
+        penutup: sanitizeMateriText(result.notula?.penutup || ''),
       },
     });
   } catch (error: any) {
