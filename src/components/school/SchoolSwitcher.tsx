@@ -196,18 +196,18 @@ export const SchoolSwitcher: React.FC<SchoolSwitcherProps> = ({
 
       {isOpen && (
         <div
-          className={`absolute z-50 mt-1.5 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl overflow-hidden ${
-            variant === 'sidebar' ? 'left-0 right-0 w-full' : 'left-0 w-72 sm:w-80'
+          className={`absolute top-full left-0 z-[100] mt-1.5 flex flex-col max-h-[min(75vh,420px)] rounded-xl bg-slate-900 border border-slate-700 shadow-2xl overflow-hidden ${
+            variant === 'sidebar' ? 'right-0 w-full' : 'w-72 sm:w-80 max-w-[calc(100vw-2rem)]'
           }`}
         >
-          <div className="px-3 py-2 border-b border-slate-800 bg-slate-950/60 flex items-center justify-between">
+          <div className="px-3 py-2 border-b border-slate-800 bg-slate-950/60 flex items-center justify-between shrink-0">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
               Daftar Sekolah ({schools.length})
             </span>
           </div>
 
           {showSearch && (
-            <div className="p-2 border-b border-slate-800">
+            <div className="p-2 border-b border-slate-800 shrink-0">
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                 <input
@@ -222,7 +222,7 @@ export const SchoolSwitcher: React.FC<SchoolSwitcherProps> = ({
             </div>
           )}
 
-          <div role="listbox" className="max-h-60 overflow-y-auto py-1 divide-y divide-slate-800/60">
+          <div role="listbox" className="flex-1 min-h-0 overflow-y-auto py-1 divide-y divide-slate-800/60">
             {filteredSchools.length === 0 ? (
               <div className="px-3 py-4 text-center text-xs text-slate-400">
                 Tidak ada sekolah yang cocok dengan pencarian.
@@ -281,7 +281,7 @@ export const SchoolSwitcher: React.FC<SchoolSwitcherProps> = ({
             )}
           </div>
 
-          <div className="p-1.5 border-t border-slate-800 bg-slate-950/70 space-y-1">
+          <div className="p-1.5 border-t border-slate-800 bg-slate-950/70 space-y-1 shrink-0">
             {canCreateSchool && (
               <button
                 type="button"
