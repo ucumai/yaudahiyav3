@@ -2,6 +2,7 @@ import { TransaksiBKU, RincianBarang, RKASItem, MonthlyArchive } from '../types'
 import { findMatchInRKAS, normalizeText, rkasFebruaryCatalog } from './rkasCatalog';
 import { CrossMonthMatchEngine, buildCumulativeRKASPool } from './crossMonthSmartMatch';
 import { MONTH_NAMES_ID } from './monthArchiveUtils';
+import { isLegitimateBkuPemasukan, isTaxOrNonSpendingBkuLine, isUnwantedPemasukanEntry } from './bkuTaxFilter';
 import * as XLSX from 'xlsx';
 
 // Parse raw RKAS tabular text or CSV into structured RKAS items
@@ -140,16 +141,21 @@ export function mergeBKUWithRKAS(
       continue;
     }
 
-    // Check for tax lines
-    if (/terima\s*ppn|setor\s*ppn|terima\s*pph|setor\s*pph|pajak\s*bunga/i.test(trimmed)) {
+    // Check for tax / non-spending lines (close previous block first so tax lines never bleed into previous block)
+    if (isTaxOrNonSpendingBkuLine(trimmed)) {
+      if (curBlock) {
+        blocks.push(curBlock);
+        curBlock = null;
+      }
       continue;
     }
 
-    // Check if line is anchored by a date
+    // Check if line is anchored by a date, Saldo, or Terima/Setor/Pungut boundary
     const dateMatch = trimmed.match(/\b(\d{2}[-/]\d{2}[-/]\d{4})\b/);
     const isSaldoAwal = /saldo\s*(?:bank|tunai|kas|awal)/i.test(trimmed);
+    const isBoundaryLine = /^(?:terima|setor|pungut|pemungutan|potong|pemotongan)\b/i.test(trimmed);
 
-    if (dateMatch || isSaldoAwal) {
+    if (dateMatch || isSaldoAwal || isBoundaryLine) {
       if (curBlock) blocks.push(curBlock);
       curBlock = {
         anchorDate: dateMatch ? dateMatch[1].replace(/\//g, '-') : '01-01-2026',
@@ -165,6 +171,9 @@ export function mergeBKUWithRKAS(
 
   for (const block of blocks) {
     const combined = block.lines.join(' ');
+    if (!block.isSaldoAwal && isTaxOrNonSpendingBkuLine(combined)) {
+      continue;
+    }
 
     // 5) NO BUKTI
     const bnuMatch = combined.match(/\b([A-Z]{2,4}\s*[-/]?\s*\d{1,5})\b/i);
@@ -221,7 +230,7 @@ export function mergeBKUWithRKAS(
       }
     }
 
-    const isPemasukan = block.isSaldoAwal || /saldo\s*(?:bank|tunai|kas|awal)/i.test(combined) || /terima\s*dana\s*bos/i.test(combined);
+    const isPemasukan = block.isSaldoAwal || isLegitimateBkuPemasukan(combined);
 
     // Extract IDR Amounts from money columns (protecting technical specifications like "1.301-2.200 VA", "900 VA")
     // Hide technical specs temporarily to avoid false positive money matches
@@ -286,7 +295,12 @@ export function mergeBKUWithRKAS(
       uraian = isPemasukan ? 'Saldo Kas / Bank' : `Transaksi ${noBukti !== '-' ? noBukti : 'Belanja'}`;
     }
 
-    if (uraian && (penerimaan > 0 || pengeluaran > 0)) {
+    if (
+      uraian &&
+      (penerimaan > 0 || pengeluaran > 0) &&
+      !isTaxOrNonSpendingBkuLine(uraian) &&
+      !(isPemasukan && isUnwantedPemasukanEntry(uraian))
+    ) {
       rawEntries.push({
         tanggal: block.anchorDate,
         kodeKegiatan,

@@ -23,6 +23,11 @@ import { useSchool } from '../context/SchoolContext';
 import { readLS, writeLS } from '../lib/schoolStorage';
 import { fetchPerbaikanFromFirestore } from '../lib/firebaseSync';
 import {
+  countDetectedTaxEntries,
+  isTaxOrNonSpendingTransaction,
+  stripTaxEntriesFromTransactions
+} from '../utils/bkuTaxFilter';
+import {
   ChevronDown,
   ChevronRight,
   ChevronsDown,
@@ -81,6 +86,7 @@ export const TransactionTable: React.FC<TransactionTableProps> = ({
   const [filterKlasifikasi, setFilterKlasifikasi] = useState<'all' | KlasifikasiSPJ>('all');
   const [filterEskul, setFilterEskul] = useState<string>('all');
   const [showDeleteAllModal, setShowDeleteAllModal] = useState(false);
+  const [showCleanTaxModal, setShowCleanTaxModal] = useState(false);
   const [deletingParentIdx, setDeletingParentIdx] = useState<number | null>(null);
   const [editingRecipientModal, setEditingRecipientModal] = useState<{
     parentIdx: number;
@@ -130,6 +136,8 @@ export const TransactionTable: React.FC<TransactionTableProps> = ({
     () => extractTukangFromPerbaikanStore(perbaikanStore, activeMonthIndex),
     [perbaikanStore, activeMonthIndex]
   );
+
+  const taxDetectionSummary = useMemo(() => countDetectedTaxEntries(data), [data]);
 
   const expandedCount = data.filter((_, idx) => !!expandedRows[idx]).length;
   const isAllExpanded = data.length > 0 && expandedCount === data.length;
@@ -549,6 +557,19 @@ export const TransactionTable: React.FC<TransactionTableProps> = ({
             Tambah Transaksi
           </button>
 
+          {taxDetectionSummary.totalCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowCleanTaxModal(true)}
+              disabled={readOnly}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-lg transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              title="Hapus baris pungut/terima/setor pajak (termasuk Terima/Setor Pembelian) yang ikut terekstrak"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+              <span>Bersihkan Pajak ({taxDetectionSummary.totalCount})</span>
+            </button>
+          )}
+
           {data.length > 0 && (
             <button
               onClick={() => setShowDeleteAllModal(true)}
@@ -921,6 +942,15 @@ export const TransactionTable: React.FC<TransactionTableProps> = ({
                               {item.kode_kegiatan}
                             </span>
                           )}
+                          {isTaxOrNonSpendingTransaction(item) && (
+                            <span
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-300"
+                              title="Baris ini terdeteksi sebagai pungutan/setoran pajak pembelanjaan (non-belanja). Gunakan tombol Bersihkan Pajak di atas untuk menghapusnya sekaligus."
+                            >
+                              <AlertTriangle className="w-2.5 h-2.5 text-amber-600" />
+                              Terdeteksi Pajak
+                            </span>
+                          )}
                           {item.has_cross_month && (
                             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200" title={`Transaksi ini mencocokkan rincian RKAS dari ${item.cross_month_source || 'bulan lain'}`}>
                               <span className="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>
@@ -1281,6 +1311,54 @@ export const TransactionTable: React.FC<TransactionTableProps> = ({
           </div>
         </div>
       )}
+      {/* Confirmation Modal for Clean Detected Tax Rows */}
+      {showCleanTaxModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-2xs animate-in fade-in">
+          <div className="bg-white rounded-xl max-w-md w-full p-5 shadow-2xl border border-slate-200">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Bersihkan Baris Pajak Terdeteksi?</h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  Ditemukan{' '}
+                  {taxDetectionSummary.transactionCount > 0 && (
+                    <strong>{taxDetectionSummary.transactionCount} transaksi</strong>
+                  )}
+                  {taxDetectionSummary.transactionCount > 0 && taxDetectionSummary.subItemCount > 0 && ' dan '}
+                  {taxDetectionSummary.subItemCount > 0 && (
+                    <strong>{taxDetectionSummary.subItemCount} rincian item</strong>
+                  )}{' '}
+                  pungutan/terima/setor pajak (termasuk awalan <em>Terima Pembelian</em> / <em>Setor Pembelian</em>) pada bulan ini. Transaksi Saldo Awal, Penerimaan Dana BOSP, dan belanja barang tetap dipertahankan.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowCleanTaxModal(false)}
+                className="px-3.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const cleaned = stripTaxEntriesFromTransactions(data);
+                  onUpdateData(cleaned);
+                  setShowCleanTaxModal(false);
+                }}
+                className="px-4 py-1.5 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-lg shadow-sm transition-colors cursor-pointer"
+              >
+                Ya, Bersihkan Pajak
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Modal Pilih Penerima Honor Guru / Upah Perbaikan */}
       <RecipientTagModal
         isOpen={editingRecipientModal !== null}

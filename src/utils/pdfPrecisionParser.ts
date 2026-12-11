@@ -3,6 +3,11 @@ import { TransaksiBKU, RincianBarang, RKASItem, SchoolMetadata, BKUValidationRep
 import { parseIDRNumber, parseRKASText } from './documentParser';
 import { findMatchInRKAS, rkasFebruaryCatalog } from './rkasCatalog';
 import { CrossMonthMatchEngine, buildCumulativeRKASPool } from './crossMonthSmartMatch';
+import {
+  isLegitimateBkuPemasukan,
+  isTaxOrNonSpendingBkuLine,
+  isUnwantedPemasukanEntry
+} from './bkuTaxFilter';
 
 export interface SpatialTextItem {
   str: string;
@@ -291,8 +296,13 @@ function isTransactionAnchorLine(lineText: string, items: SpatialTextItem[]): bo
   // 1. Saldo Awal
   if (isSaldoAwalLine(t)) return true;
 
-  // 2. Baris Terima / Setor (Pajak, SIPLah, Bunga Bank, Pajak Bunga)
-  if (/^(?:Terima|Setor)\b/i.test(t) || /^Bunga\s+Bank/i.test(t) || /^Pajak\s+Bunga/i.test(t)) {
+  // 2. Baris Terima / Setor / Pungut / Potong (Pajak, SIPLah, Bunga Bank, Pajak Bunga, Terima Pembelian)
+  // Tetap dijadikan pemisah blok agar tidak menempel ke transaksi belanja di atasnya, lalu disaring.
+  if (
+    /^(?:Terima|Setor|Pungut|Pemungutan|Potong|Pemotongan)\b/i.test(t) ||
+    /^Bunga\s+Bank/i.test(t) ||
+    /^Pajak\s+Bunga/i.test(t)
+  ) {
     return true;
   }
 
@@ -508,6 +518,12 @@ export async function parseBKUPDFPrecision(
       continue;
     }
 
+    // Abaikan baris pungut/terima/setor pajak (termasuk "Terima  Pembelian...", "Setor  Pembelian...")
+    // sebelum masuk ke proses ekstraksi kolom & pewarisan No. BKU
+    if (isTaxOrNonSpendingBkuLine(combinedLineText)) {
+      continue;
+    }
+
     // ==========================================
     // SPATIAL COLUMN CLUSTERING (Precise 2D Geometry)
     // ==========================================
@@ -660,7 +676,8 @@ export async function parseBKUPDFPrecision(
 
     // No Bukti inheritance for multi-item batches
     const isSpecialNonSpendingLine =
-      /^(?:terima|setor|bunga\s*bank|pajak\s*bunga|saldo)/i.test(combinedLineText.trim()) ||
+      isTaxOrNonSpendingBkuLine(combinedLineText) ||
+      /^(?:terima|setor|pungut|pemungutan|potong|saldo)/i.test(combinedLineText.trim()) ||
       /\b(?:ppn|pph|siplah)\b/i.test(combinedLineText);
 
     if (strictNoBukti) {
@@ -682,7 +699,7 @@ export async function parseBKUPDFPrecision(
     let pengeluaran = 0;
     let saldo = 0;
 
-    const isTerimaLine = /^(?:terima\b|bunga\s*bank)/i.test(combinedLineText.trim());
+    const isTerimaLine = isLegitimateBkuPemasukan(combinedLineText);
 
     if (moneyItems.length > 0) {
       // Sort money items by X (left to right: Penerimaan -> Pengeluaran -> Saldo)
@@ -868,13 +885,42 @@ export async function parseBKUPDFPrecision(
       continue;
     }
 
-    // 2. Handle Pengeluaran: Ekstrak seluruh baris transaksi belanja pengeluaran
-    if (row.pengeluaran <= 0) {
+    const rawOrUraian = row.rawText || row.uraian;
+
+    // Skip tax transfer / bunga / "Terima  Pembelian" / "Setor  Pembelian" lines
+    if (isTaxOrNonSpendingBkuLine(rawOrUraian) || isTaxOrNonSpendingBkuLine(row.uraian)) {
       continue;
     }
 
-    // Skip tax transfer / bunga lines (terima/setor PPN/PPh)
-    if (/terima\s*ppn|setor\s*ppn|terima\s*pph|setor\s*pph|pajak\s*bunga/i.test(row.uraian)) {
+    // 1b. Handle legitimate BOSP funding inflow (e.g., Terima Dana BOSP)
+    if (row.penerimaan > 0 && row.pengeluaran <= 0) {
+      if (isLegitimateBkuPemasukan(rawOrUraian) && !isUnwantedPemasukanEntry(rawOrUraian)) {
+        finalTransactions.push({
+          tanggal: row.tanggal,
+          no_bku: row.noBukti || '-',
+          tipe_transaksi: 'Pemasukan',
+          total_pemasukan_bku: row.penerimaan,
+          total_pengeluaran_bku: 0,
+          rincian_barang: [
+            {
+              kode_rekening: row.kodeRekening && row.kodeRekening !== '-' ? row.kodeRekening : '4.1.01.01.01.0001',
+              uraian_barang: row.uraian,
+              volume: 1,
+              satuan: 'transaksi',
+              harga_satuan: row.penerimaan,
+              jumlah_transaksi: row.penerimaan,
+              kode_kegiatan: row.kodeKegiatan,
+            },
+          ],
+          keterangan: row.uraian,
+          kode_kegiatan: row.kodeKegiatan,
+        });
+      }
+      continue;
+    }
+
+    // 2. Handle Pengeluaran: Ekstrak seluruh baris transaksi belanja pengeluaran
+    if (row.pengeluaran <= 0) {
       continue;
     }
 

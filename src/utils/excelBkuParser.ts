@@ -5,6 +5,7 @@ import { parseIDRNumber } from './documentParser';
 import { MONTH_NAMES_ID } from './monthArchiveUtils';
 import { detectDefaultKlasifikasiSPJ } from './klasifikasiSpjHelper';
 import { CrossMonthMatchEngine, buildCumulativeRKASPool } from './crossMonthSmartMatch';
+import { isTaxOrNonSpendingBkuLine, isUnwantedPemasukanEntry } from './bkuTaxFilter';
 
 export interface ParsedExcelBKUResult {
   transactions: TransaksiBKU[];
@@ -283,8 +284,8 @@ export function parseBKUExcelWorkbook(
     if (/^(jumlah|total|saldo\s*awal|saldo\s*akhir|sisa\s*kas|penutupan\s*kas|buku\s*kas\s*umum|halaman)\b/i.test(uraian)) {
       continue;
     }
-    // Skip tax transfer lines (terima/setor PPN/PPh)
-    if (/terima\s*ppn|setor\s*ppn|terima\s*pph|setor\s*pph|pajak\s*bunga/i.test(uraian)) {
+    // Skip tax transfer / withholding / non-spending lines (Terima/Setor Pembelian, Pungut Pajak, PPN/PPh, bunga)
+    if (isTaxOrNonSpendingBkuLine(uraian)) {
       continue;
     }
 
@@ -296,6 +297,11 @@ export function parseBKUExcelWorkbook(
 
     // If both pengeluaran and penerimaan are 0 or empty, skip non-transaction row
     if (pengeluaran <= 0 && penerimaan <= 0) {
+      continue;
+    }
+
+    // Skip unwanted Pemasukan rows starting with Terima/Setor/Pungut/Potong that are not official BOSP funding
+    if (penerimaan > 0 && pengeluaran === 0 && isUnwantedPemasukanEntry(uraian)) {
       continue;
     }
 
