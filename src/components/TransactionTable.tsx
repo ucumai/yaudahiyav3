@@ -1330,7 +1330,7 @@ export const TransactionTable: React.FC<TransactionTableProps> = ({
                   {taxDetectionSummary.subItemCount > 0 && (
                     <strong>{taxDetectionSummary.subItemCount} rincian item</strong>
                   )}{' '}
-                  pungutan/terima/setor pajak (termasuk awalan <em>Terima Pembelian</em> / <em>Setor Pembelian</em>) pada bulan ini. Transaksi Saldo Awal, Penerimaan Dana BOSP, dan belanja barang tetap dipertahankan.
+                  pungutan/terima/setor pajak atau baris non-BNU (seperti awalan <em>Terima/Setor Pembelian</em>, <em>Setor Penyiapan</em>, <em>Pelaksanaan</em>, <em>Pemeliharaan</em>, <em>Pengadaan</em>) pada bulan ini. Saldo Awal, Saldo Bank/Tunai, Bunga Bank, Pajak Bunga, Penerimaan Dana BOSP/SiLPA, dan seluruh belanja ber-BNU tetap dipertahankan.
                 </p>
               </div>
             </div>

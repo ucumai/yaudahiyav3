@@ -2,7 +2,13 @@ import { TransaksiBKU, RincianBarang, RKASItem, MonthlyArchive } from '../types'
 import { findMatchInRKAS, normalizeText, rkasFebruaryCatalog } from './rkasCatalog';
 import { CrossMonthMatchEngine, buildCumulativeRKASPool } from './crossMonthSmartMatch';
 import { MONTH_NAMES_ID } from './monthArchiveUtils';
-import { isLegitimateBkuPemasukan, isTaxOrNonSpendingBkuLine, isUnwantedPemasukanEntry } from './bkuTaxFilter';
+import {
+  hasOfficialBnuNumber,
+  isLegitimateBkuPemasukan,
+  isNonBnuTaxOrUnwantedEntry,
+  isTaxOrNonSpendingBkuLine,
+  isUnwantedPemasukanEntry
+} from './bkuTaxFilter';
 import * as XLSX from 'xlsx';
 
 // Parse raw RKAS tabular text or CSV into structured RKAS items
@@ -150,10 +156,10 @@ export function mergeBKUWithRKAS(
       continue;
     }
 
-    // Check if line is anchored by a date, Saldo, or Terima/Setor/Pungut boundary
+    // Check if line is anchored by a date, Saldo, Bunga Bank, Pajak Bunga, or Terima/Setor/Pungut boundary
     const dateMatch = trimmed.match(/\b(\d{2}[-/]\d{2}[-/]\d{4})\b/);
     const isSaldoAwal = /saldo\s*(?:bank|tunai|kas|awal)/i.test(trimmed);
-    const isBoundaryLine = /^(?:terima|setor|pungut|pemungutan|potong|pemotongan)\b/i.test(trimmed);
+    const isBoundaryLine = /^(?:terima|setor|pungut|pemungutan|potong|pemotongan|bunga\s+bank|pajak\s+bunga|jasa\s+giro)\b/i.test(trimmed);
 
     if (dateMatch || isSaldoAwal || isBoundaryLine) {
       if (curBlock) blocks.push(curBlock);
@@ -177,7 +183,12 @@ export function mergeBKUWithRKAS(
 
     // 5) NO BUKTI
     const bnuMatch = combined.match(/\b([A-Z]{2,4}\s*[-/]?\s*\d{1,5})\b/i);
-    const noBukti = bnuMatch ? bnuMatch[1].replace(/\s+/g, '').toUpperCase() : '-';
+    const rawNoBukti = bnuMatch ? bnuMatch[1].replace(/\s+/g, '').toUpperCase() : '-';
+    const noBukti = hasOfficialBnuNumber(rawNoBukti) ? rawNoBukti : '-';
+
+    if (isNonBnuTaxOrUnwantedEntry(noBukti, combined)) {
+      continue;
+    }
 
     // 4) PISAHKAN KODE KEGIATAN DARI URAIAN (Termasuk potongan suffix e.g. "04.06.06." + "03")
     let kodeKegiatan: string | undefined = undefined;
@@ -299,6 +310,7 @@ export function mergeBKUWithRKAS(
       uraian &&
       (penerimaan > 0 || pengeluaran > 0) &&
       !isTaxOrNonSpendingBkuLine(uraian) &&
+      !isNonBnuTaxOrUnwantedEntry(noBukti, uraian) &&
       !(isPemasukan && isUnwantedPemasukanEntry(uraian))
     ) {
       rawEntries.push({

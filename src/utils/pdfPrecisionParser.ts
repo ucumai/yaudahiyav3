@@ -4,9 +4,12 @@ import { parseIDRNumber, parseRKASText } from './documentParser';
 import { findMatchInRKAS, rkasFebruaryCatalog } from './rkasCatalog';
 import { CrossMonthMatchEngine, buildCumulativeRKASPool } from './crossMonthSmartMatch';
 import {
+  hasOfficialBnuNumber,
   isLegitimateBkuPemasukan,
+  isNonBnuTaxOrUnwantedEntry,
   isTaxOrNonSpendingBkuLine,
-  isUnwantedPemasukanEntry
+  isUnwantedPemasukanEntry,
+  isWhitelistedNonBnuEntry
 } from './bkuTaxFilter';
 
 export interface SpatialTextItem {
@@ -677,7 +680,8 @@ export async function parseBKUPDFPrecision(
     // No Bukti inheritance for multi-item batches
     const isSpecialNonSpendingLine =
       isTaxOrNonSpendingBkuLine(combinedLineText) ||
-      /^(?:terima|setor|pungut|pemungutan|potong|saldo)/i.test(combinedLineText.trim()) ||
+      isWhitelistedNonBnuEntry(combinedLineText) ||
+      /^(?:terima|setor|pungut|pemungutan|potong|saldo|bunga|pajak)/i.test(combinedLineText.trim()) ||
       /\b(?:ppn|pph|siplah)\b/i.test(combinedLineText);
 
     if (strictNoBukti) {
@@ -887,17 +891,21 @@ export async function parseBKUPDFPrecision(
 
     const rawOrUraian = row.rawText || row.uraian;
 
-    // Skip tax transfer / bunga / "Terima  Pembelian" / "Setor  Pembelian" lines
-    if (isTaxOrNonSpendingBkuLine(rawOrUraian) || isTaxOrNonSpendingBkuLine(row.uraian)) {
+    // Skip tax transfer / bunga / non-BNU entries outside whitelist (Terima/Setor Pembelian, Penyiapan, Pelaksanaan, Pemeliharaan, Pengadaan, dll.)
+    if (
+      isTaxOrNonSpendingBkuLine(rawOrUraian) ||
+      isTaxOrNonSpendingBkuLine(row.uraian) ||
+      isNonBnuTaxOrUnwantedEntry(row.noBukti, rawOrUraian)
+    ) {
       continue;
     }
 
-    // 1b. Handle legitimate BOSP funding inflow (e.g., Terima Dana BOSP)
+    // 1b. Handle legitimate BOSP funding inflow & Bunga Bank (e.g., Terima Dana BOSP, Bunga Bank)
     if (row.penerimaan > 0 && row.pengeluaran <= 0) {
       if (isLegitimateBkuPemasukan(rawOrUraian) && !isUnwantedPemasukanEntry(rawOrUraian)) {
         finalTransactions.push({
           tanggal: row.tanggal,
-          no_bku: row.noBukti || '-',
+          no_bku: hasOfficialBnuNumber(row.noBukti) ? row.noBukti! : '-',
           tipe_transaksi: 'Pemasukan',
           total_pemasukan_bku: row.penerimaan,
           total_pengeluaran_bku: 0,
@@ -919,25 +927,48 @@ export async function parseBKUPDFPrecision(
       continue;
     }
 
-    // 2. Handle Pengeluaran: Ekstrak seluruh baris transaksi belanja pengeluaran
+    // 2. Handle Pengeluaran: Ekstrak transaksi ber-BNU dan pengecualian resmi (mis. Pajak Bunga)
     if (row.pengeluaran <= 0) {
       continue;
     }
 
-    const effectiveNoBukti = row.noBukti || `BKU-${bnuGroupMap.size + 1}`;
+    const isWhitelistedBankFee = !hasOfficialBnuNumber(row.noBukti) && isWhitelistedNonBnuEntry(rawOrUraian);
+    if (!hasOfficialBnuNumber(row.noBukti) && !isWhitelistedBankFee) {
+      continue;
+    }
+
+    const effectiveNoBukti = hasOfficialBnuNumber(row.noBukti) ? row.noBukti! : '-';
     const nominal = row.pengeluaran;
 
     // Cross-match cerdas lintas bulan dengan pelacakan sisa kuota (FIFO Carry-Over)
-    const smartMatch = matchEngine.matchTransactionItem({
-      kodeRekening: row.kodeRekening,
-      uraian: row.uraian,
-      nominal: nominal,
-      targetMonthIndex: detectedMonthIdx,
-      noBukti: effectiveNoBukti
-    });
+    const smartMatch = isWhitelistedBankFee
+      ? {
+          kodeRekening: row.kodeRekening,
+          volume: 1,
+          satuan: 'transaksi',
+          hargaSatuan: nominal,
+          kodeKegiatan: row.kodeKegiatan,
+          isCrossMonth: false,
+          sourceMonthName: undefined,
+          sourceMonthIndex: undefined,
+          matchedItem: undefined,
+          matchNote: undefined,
+          matchTier: 'whitelist'
+        }
+      : matchEngine.matchTransactionItem({
+          kodeRekening: row.kodeRekening,
+          uraian: row.uraian,
+          nominal: nominal,
+          targetMonthIndex: detectedMonthIdx,
+          noBukti: effectiveNoBukti
+        });
 
     const finalKodeRek = smartMatch.kodeRekening ||
-      (row.kodeRekening && row.kodeRekening !== '-' && row.kodeRekening.length > 5 ? row.kodeRekening : '5.1.02.03.02.0120');
+      (row.kodeRekening && row.kodeRekening !== '-' && row.kodeRekening.length > 5
+        ? row.kodeRekening
+        : isWhitelistedBankFee
+        ? '-'
+        : '5.1.02.03.02.0120');
 
     const rincianItem: RincianBarang = {
       kode_rekening: finalKodeRek,
@@ -963,8 +994,8 @@ export async function parseBKUPDFPrecision(
       'Catatan': smartMatch.matchNote || '-'
     });
 
-    // Group by No Bukti BNU
-    const existing = bnuGroupMap.get(effectiveNoBukti);
+    // Group by No Bukti BNU (jangan gabungkan baris whitelist tanpa BNU yang sama-sama '-')
+    const existing = effectiveNoBukti !== '-' ? bnuGroupMap.get(effectiveNoBukti) : undefined;
     if (existing) {
       existing.total_pengeluaran_bku += row.pengeluaran;
       existing.rincian_barang.push(rincianItem);
@@ -980,11 +1011,14 @@ export async function parseBKUPDFPrecision(
         total_pemasukan_bku: 0,
         total_pengeluaran_bku: row.pengeluaran,
         rincian_barang: [rincianItem],
+        keterangan: row.uraian,
         kode_kegiatan: row.kodeKegiatan || smartMatch.kodeKegiatan,
         has_cross_month: smartMatch.isCrossMonth,
         cross_month_source: smartMatch.sourceMonthName
       };
-      bnuGroupMap.set(effectiveNoBukti, newGroup);
+      if (effectiveNoBukti !== '-') {
+        bnuGroupMap.set(effectiveNoBukti, newGroup);
+      }
       finalTransactions.push(newGroup);
     }
   }

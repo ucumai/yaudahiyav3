@@ -5,7 +5,13 @@ import { parseIDRNumber } from './documentParser';
 import { MONTH_NAMES_ID } from './monthArchiveUtils';
 import { detectDefaultKlasifikasiSPJ } from './klasifikasiSpjHelper';
 import { CrossMonthMatchEngine, buildCumulativeRKASPool } from './crossMonthSmartMatch';
-import { isTaxOrNonSpendingBkuLine, isUnwantedPemasukanEntry } from './bkuTaxFilter';
+import {
+  hasOfficialBnuNumber,
+  isNonBnuTaxOrUnwantedEntry,
+  isTaxOrNonSpendingBkuLine,
+  isUnwantedPemasukanEntry,
+  isWhitelistedNonBnuEntry
+} from './bkuTaxFilter';
 
 export interface ParsedExcelBKUResult {
   transactions: TransaksiBKU[];
@@ -280,8 +286,11 @@ export function parseBKUExcelWorkbook(
 
     if (!uraian) continue;
 
-    // Skip summary / balance / total rows
-    if (/^(jumlah|total|saldo\s*awal|saldo\s*akhir|sisa\s*kas|penutupan\s*kas|buku\s*kas\s*umum|halaman)\b/i.test(uraian)) {
+    // Skip summary / balance / total rows (tetap loloskan Saldo Bank / Saldo Tunai / Saldo Awal jika ada nominalnya)
+    if (
+      /^(jumlah|total|saldo\s*akhir|sisa\s*kas|penutupan\s*kas|buku\s*kas\s*umum|halaman)\b/i.test(uraian) ||
+      (/^(saldo\s*awal|saldo\s*bank|saldo\s*tunai)\b/i.test(uraian) && !isWhitelistedNonBnuEntry(uraian))
+    ) {
       continue;
     }
     // Skip tax transfer / withholding / non-spending lines (Terima/Setor Pembelian, Pungut Pajak, PPN/PPh, bunga)
@@ -305,15 +314,25 @@ export function parseBKUExcelWorkbook(
       continue;
     }
 
-    // Standardize or assign clean No Bukti
+    // Standardize No Bukti & terapkan aturan tanpa-BNU
     let standardizedNoBukti = noBuktiStr;
     if (!standardizedNoBukti || standardizedNoBukti === '-' || standardizedNoBukti === '0') {
-      standardizedNoBukti = `BKU-${r + 1}`;
+      standardizedNoBukti = '-';
     } else {
       const bnuMatch = standardizedNoBukti.match(/\b([A-Z]{2,4}\s*[-/]?\s*\d+)/i);
       if (bnuMatch) {
         standardizedNoBukti = bnuMatch[1].replace(/\s+/g, '').toUpperCase();
       }
+    }
+
+    // Setiap baris tanpa nomor BNU di luar whitelist resmi (Saldo Bank/Tunai, Bunga Bank, Pajak Bunga, Saldo Awal, Dana BOSP/SiLPA)
+    // dikategorikan sebagai pungut/setor pajak dan otomatis diabaikan.
+    if (isNonBnuTaxOrUnwantedEntry(standardizedNoBukti, uraian)) {
+      continue;
+    }
+
+    if (!hasOfficialBnuNumber(standardizedNoBukti)) {
+      standardizedNoBukti = '-';
     }
 
     // RULE 2: KODE Rekening may have nextlines or be split across columns before colNoBukti
@@ -495,7 +514,7 @@ export function parseBKUExcelWorkbook(
       });
     }
 
-    const existingParent = bnuMap.get(item.noBukti);
+    const existingParent = item.noBukti !== '-' ? bnuMap.get(item.noBukti) : undefined;
     if (existingParent) {
       if (isPemasukan) {
         existingParent.total_pemasukan_bku += item.penerimaan;
@@ -527,7 +546,9 @@ export function parseBKUExcelWorkbook(
         has_cross_month: isCrossMonth,
         cross_month_source: sourceMonthName
       };
-      bnuMap.set(item.noBukti, newParent);
+      if (item.noBukti !== '-') {
+        bnuMap.set(item.noBukti, newParent);
+      }
       groupedResult.push(newParent);
     }
   }
