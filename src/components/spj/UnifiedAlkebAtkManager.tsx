@@ -582,10 +582,16 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
     // Simpan ke Firestore (granular hanya untuk bulan aktif pada tahun anggaran aktif)
     if (immediateCloudSave) {
       try {
-        setCloudSyncStatus('syncing');
-        await saveLogistikMonthToFirestore(schoolId, activeMonth, updatedMonthData, undefined, fiscalYear);
-        setCloudSyncStatus('synced');
-        setLastSyncedAt(new Date().toLocaleTimeString('id-ID'));
+        await saveLogistikMonthToFirestore(
+          schoolId,
+          activeMonth,
+          updatedMonthData,
+          (st) => {
+            setCloudSyncStatus(st);
+            if (st === 'synced') setLastSyncedAt(new Date().toLocaleTimeString('id-ID'));
+          },
+          fiscalYear
+        );
       } catch (err) {
         if (isOfflineError(err)) {
           console.warn('Simpan langsung logistik beralih ke mode offline:', err);
@@ -603,11 +609,19 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
     }
   };
 
+  // Watchdog pengaman: mencegah label 'Menyimpan...' terkunci permanen jika koneksi jaringan tertahan
+  useEffect(() => {
+    if (cloudSyncStatus !== 'syncing') return;
+    const watchdog = setTimeout(() => {
+      setCloudSyncStatus((prev) => (prev === 'syncing' ? 'offline' : prev));
+    }, 12000);
+    return () => clearTimeout(watchdog);
+  }, [cloudSyncStatus]);
+
   // Muat data dari Firestore Cloud + berlangganan realtime saat komponen dimount atau saat schoolId berganti
   useEffect(() => {
     let isMounted = true;
     isCloudReadyRef.current = false;
-    setCloudSyncStatus('syncing');
 
     const monthContentHash = (m?: MonthLogistikData | null) =>
       m
@@ -683,14 +697,18 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
           applyCloudMonths(cloudData, true);
         }
         isCloudReadyRef.current = true;
-        setCloudSyncStatus('synced');
-        setLastSyncedAt(new Date().toLocaleTimeString('id-ID'));
+        if (!hasPendingSaveChannel(schoolId, `logistik_m${currentMonthRef.current}`, fiscalYear)) {
+          setCloudSyncStatus('synced');
+          setLastSyncedAt(new Date().toLocaleTimeString('id-ID'));
+        }
       })
       .catch((err) => {
         console.warn('Error fetching cloud logistik:', err);
         if (isMounted) {
           isCloudReadyRef.current = true;
-          setCloudSyncStatus('synced');
+          if (!hasPendingSaveChannel(schoolId, `logistik_m${currentMonthRef.current}`, fiscalYear)) {
+            setCloudSyncStatus(isOfflineError(err) ? 'offline' : 'synced');
+          }
         }
       });
 
@@ -699,8 +717,10 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
       (remoteMonths) => {
         if (!isMounted) return;
         applyCloudMonths(remoteMonths, false);
-        setCloudSyncStatus('synced');
-        setLastSyncedAt(new Date().toLocaleTimeString('id-ID'));
+        if (!hasPendingSaveChannel(schoolId, `logistik_m${currentMonthRef.current}`, fiscalYear)) {
+          setCloudSyncStatus('synced');
+          setLastSyncedAt(new Date().toLocaleTimeString('id-ID'));
+        }
       },
       (st) => {
         if (isMounted) setCloudSyncStatus(st);
@@ -876,7 +896,7 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
 
     if (hasNewItems) {
       setBarangList(mergedList);
-      if (!readOnly) {
+      if (!readOnly && isCloudReadyRef.current) {
         persistLogistikState(mergedList, configRef.current, printSettingsRef.current, true);
       }
     }
@@ -914,11 +934,21 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
       [currentMonthIndex]: currentMonthData
     };
     try {
-      await saveLogistikMonthToFirestore(schoolId, currentMonthIndex, currentMonthData, undefined, fiscalYear);
-      monthlyStoreRef.current = currentStore;
-      setMonthlyLogistikStore(currentStore);
-      setCloudSyncStatus('synced');
-      setLastSyncedAt(new Date().toLocaleTimeString('id-ID'));
+      const ok = await saveLogistikMonthToFirestore(
+        schoolId,
+        currentMonthIndex,
+        currentMonthData,
+        (st) => {
+          setCloudSyncStatus(st);
+          if (st === 'synced') setLastSyncedAt(new Date().toLocaleTimeString('id-ID'));
+        },
+        fiscalYear,
+        true
+      );
+      if (ok) {
+        monthlyStoreRef.current = currentStore;
+        setMonthlyLogistikStore(currentStore);
+      }
     } catch (e) {
       if (isOfflineError(e)) {
         console.warn('Manual sync logistik beralih ke mode offline:', e);
@@ -1414,6 +1444,8 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
                   ? 'bg-amber-50 text-amber-700 border-amber-300 animate-pulse'
                   : cloudSyncStatus === 'error'
                   ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-300'
+                  : cloudSyncStatus === 'offline' || cloudSyncStatus === 'quota_exceeded'
+                  ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
                   : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
               }`}
               title={lastSyncedAt ? `Terakhir tersinkron ke cloud: ${lastSyncedAt}` : 'Simpan data distribusi ke Firestore Database'}
@@ -1422,6 +1454,8 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
                 <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-600" />
               ) : cloudSyncStatus === 'error' ? (
                 <AlertCircle className="w-3.5 h-3.5 text-rose-600" />
+              ) : cloudSyncStatus === 'offline' || cloudSyncStatus === 'quota_exceeded' ? (
+                <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
               ) : (
                 <Cloud className="w-3.5 h-3.5 text-emerald-600" />
               )}
@@ -1430,6 +1464,10 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
                   ? 'Menyimpan...'
                   : cloudSyncStatus === 'error'
                   ? 'Gagal Sync (Klik Ulang)'
+                  : cloudSyncStatus === 'offline'
+                  ? 'Tersimpan Lokal (Klik Sync)'
+                  : cloudSyncStatus === 'quota_exceeded'
+                  ? 'Kuota Penuh (Lokal)'
                   : 'Database Tersimpan'}
               </span>
             </button>

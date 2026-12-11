@@ -1,5 +1,5 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getFirestore, doc, getDoc } from 'firebase/firestore';
+import { initializeFirestore, getFirestore, doc, getDoc } from 'firebase/firestore';
 import {
   getAuth,
   signInWithPopup,
@@ -14,13 +14,24 @@ import firebaseConfig from '../../firebase-applet-config.json';
 export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
 // Inisialisasi Firestore Database menggunakan ID database khusus dari konfigurasi
+// Mengaktifkan experimentalAutoDetectLongPolling agar koneksi di iframe/jaringan sekolah tidak macet
 const configAny = firebaseConfig as any;
-export const db = getFirestore(
-  app,
+const targetFirestoreDbId =
   configAny.firestoreDatabaseId && configAny.firestoreDatabaseId !== '(default)'
     ? configAny.firestoreDatabaseId
-    : undefined
-);
+    : undefined;
+
+let firestoreInstance;
+try {
+  firestoreInstance = initializeFirestore(
+    app,
+    { experimentalAutoDetectLongPolling: true },
+    targetFirestoreDbId
+  );
+} catch {
+  firestoreInstance = getFirestore(app, targetFirestoreDbId);
+}
+export const db = firestoreInstance;
 
 // Inisialisasi Firebase Authentication
 export const auth = getAuth(app);

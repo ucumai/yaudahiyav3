@@ -172,6 +172,51 @@ export function markMonthSynced(
   );
 }
 
+function computeLogistikMonthHash(monthData?: MonthLogistikData | null): string {
+  if (!monthData) return '';
+  return computeSyncHash({
+    barangList: monthData.barangList || [],
+    config: monthData.config || null,
+    printSettings: monthData.printSettings || null
+  });
+}
+
+export function markLogistikMonthSynced(
+  schoolDocId: string,
+  monthIndex: number,
+  monthData: MonthLogistikData | null | undefined,
+  fiscalYear?: string
+): void {
+  if (!isValidSchoolId(schoolDocId)) return;
+  lastSavedHashes.set(
+    makeSyncKey(schoolDocId, `logistik_m${monthIndex}`, fiscalYear),
+    computeLogistikMonthHash(monthData)
+  );
+}
+
+async function withFirestoreTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number = 10000,
+  operationLabel: string = 'Operasi Firestore'
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const err: any = new Error(`${operationLabel} melebihi batas waktu (${timeoutMs}ms) - koneksi offline atau lambat`);
+      err.code = 'unavailable';
+      reject(err);
+    }, timeoutMs);
+  });
+
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+  }
+}
+
 function isDocNotFoundError(err: any): boolean {
   const code = String(err?.code || '').toLowerCase();
   const msg = String(err?.message || '').toLowerCase();
@@ -238,27 +283,35 @@ async function upsertMapEntry(
 ): Promise<void> {
   const nowIso = new Date().toISOString();
   try {
-    await updateDoc(
-      docRef,
-      new FieldPath(mapField, String(entryKey)),
-      isDelete ? deleteField() : cleanValue,
-      new FieldPath('updatedAt'),
-      nowIso,
-      new FieldPath('lastUpdated'),
-      serverTimestamp()
+    await withFirestoreTimeout(
+      updateDoc(
+        docRef,
+        new FieldPath(mapField, String(entryKey)),
+        isDelete ? deleteField() : cleanValue,
+        new FieldPath('updatedAt'),
+        nowIso,
+        new FieldPath('lastUpdated'),
+        serverTimestamp()
+      ),
+      10000,
+      'updateDoc'
     );
   } catch (err: any) {
     if (isDocNotFoundError(err)) {
       if (isDelete) return;
-      await setDoc(
-        docRef,
-        sanitizeForFirestore({
-          ...baseDocMeta,
-          [mapField]: { [String(entryKey)]: cleanValue },
-          updatedAt: nowIso,
-          lastUpdated: serverTimestamp()
-        }),
-        { merge: true }
+      await withFirestoreTimeout(
+        setDoc(
+          docRef,
+          sanitizeForFirestore({
+            ...baseDocMeta,
+            [mapField]: { [String(entryKey)]: cleanValue },
+            updatedAt: nowIso,
+            lastUpdated: serverTimestamp()
+          }),
+          { merge: true }
+        ),
+        10000,
+        'setDoc'
       );
     } else {
       throw err;
@@ -1159,11 +1212,26 @@ export async function saveLogistikMonthToFirestore(
   monthIndex: number,
   monthData: MonthLogistikData,
   onStatusChange?: (status: CloudSyncStatus) => void,
-  fiscalYear?: string
+  fiscalYear?: string,
+  force: boolean = false
 ): Promise<boolean> {
   if (!isValidSchoolId(schoolDocId)) {
     return rejectInvalidSchoolId('saveLogistikMonthToFirestore', schoolDocId);
   }
+  if (isQuotaExceededGlobal) {
+    if (onStatusChange) onStatusChange('quota_exceeded');
+    return false;
+  }
+
+  const hashKey = makeSyncKey(schoolDocId, `logistik_m${monthIndex}`, fiscalYear);
+  const currentHash = computeLogistikMonthHash(monthData);
+  if (!force && lastSavedHashes.get(hashKey) === currentHash) {
+    if (onStatusChange && !hasPendingSaves(schoolDocId, fiscalYear)) {
+      onStatusChange('synced');
+    }
+    return true;
+  }
+
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     if (onStatusChange) onStatusChange('offline');
     return false;
@@ -1177,14 +1245,20 @@ export async function saveLogistikMonthToFirestore(
       ? { id: schoolDocId, year: fiscalYear }
       : { id: schoolDocId };
     await upsertMapEntry(logistikDocRef, baseMeta, 'months', String(monthIndex), cleanMonth, false);
-    if (onStatusChange) onStatusChange('synced');
+    lastSavedHashes.set(hashKey, currentHash);
+    if (onStatusChange && !hasPendingSaves(schoolDocId, fiscalYear)) {
+      onStatusChange('synced');
+    }
     return true;
   } catch (err: any) {
-    if (err?.code === 'permission-denied') {
+    if (isQuotaError(err)) {
+      isQuotaExceededGlobal = true;
+      if (onStatusChange) onStatusChange('quota_exceeded');
+    } else if (err?.code === 'permission-denied') {
       console.warn('Firestore logistik sync dilewati karena permission rules');
       if (onStatusChange) onStatusChange('offline');
     } else if (isOfflineError(err)) {
-      console.warn('Firestore logistik sync ditunda (mode offline):', err?.message || err);
+      console.warn('Firestore logistik sync ditunda (mode offline/timeout):', err?.message || err);
       if (onStatusChange) onStatusChange('offline');
     } else {
       console.error('Gagal sinkronisasi data logistik ke Firestore:', err);
@@ -1204,14 +1278,34 @@ export function debounceSaveLogistikMonthToFirestore(
   if (!isValidSchoolId(schoolDocId)) {
     return rejectInvalidSchoolId('debounceSaveLogistikMonthToFirestore', schoolDocId);
   }
-
-  if (onStatusChange) onStatusChange('syncing');
+  if (isQuotaExceededGlobal) {
+    if (onStatusChange) onStatusChange('quota_exceeded');
+    return false;
+  }
 
   const pendingKey = makeSyncKey(schoolDocId, `logistik_m${monthIndex}`, fiscalYear);
+  const currentHash = computeLogistikMonthHash(monthData);
   const existingPending = pendingSaves.get(pendingKey);
+
+  // Lewati write jika data identik dengan yang terakhir tersinkron & tidak ada antrean tertunda
+  if (!existingPending && lastSavedHashes.get(pendingKey) === currentHash) {
+    if (onStatusChange && !hasPendingSaves(schoolDocId, fiscalYear)) {
+      onStatusChange('synced');
+    }
+    return true;
+  }
+
   if (existingPending) {
     clearTimeout(existingPending.timer);
   }
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    pendingSaves.delete(pendingKey);
+    if (onStatusChange) onStatusChange('offline');
+    return false;
+  }
+
+  if (onStatusChange) onStatusChange('syncing');
 
   const flush = async () => {
     try {
@@ -1224,7 +1318,7 @@ export function debounceSaveLogistikMonthToFirestore(
   const timer = setTimeout(async () => {
     pendingSaves.delete(pendingKey);
     await flush();
-  }, 900);
+  }, 450);
 
   pendingSaves.set(pendingKey, {
     schoolId: schoolDocId,
@@ -1296,9 +1390,18 @@ export function subscribeToLogistikData(
       if (snap.exists()) {
         const data = snap.data();
         if (data && data.months) {
-          onUpdate(data.months as Record<number, MonthLogistikData>);
+          const months = data.months as Record<number, MonthLogistikData>;
+          Object.entries(months).forEach(([mKey, mVal]) => {
+            const num = Number(mKey);
+            if (Number.isFinite(num) && mVal && !hasPendingSaveChannel(schoolDocId, `logistik_m${num}`, fiscalYear)) {
+              markLogistikMonthSynced(schoolDocId, num, mVal, fiscalYear);
+            }
+          });
+          onUpdate(months);
         }
-        if (onStatusChange) onStatusChange('synced');
+        if (onStatusChange && !hasPendingSaves(schoolDocId, fiscalYear)) {
+          onStatusChange('synced');
+        }
       }
     },
     (error) => {
@@ -1368,19 +1471,29 @@ export async function fetchLogistikFromFirestore(
     return null;
   }
 
+  const markFetchedMonths = (months: Record<number, MonthLogistikData>) => {
+    Object.entries(months).forEach(([mKey, mVal]) => {
+      const num = Number(mKey);
+      if (Number.isFinite(num) && mVal) {
+        markLogistikMonthSynced(schoolDocId, num, mVal, fiscalYear);
+      }
+    });
+    return months;
+  };
+
   try {
     // 1. Baca dari subkoleksi tahun anggaran bila fiscalYear valid
     if (isValidFiscalYear(fiscalYear)) {
       const yearLogistikRef = getModuleDocRef(schoolDocId, 'logistik', fiscalYear);
-      const yearSnap = await getDoc(yearLogistikRef);
+      const yearSnap = await withFirestoreTimeout(getDoc(yearLogistikRef), 8000, 'fetchLogistik');
       if (yearSnap.exists()) {
         const data = yearSnap.data();
         if (data && data.months) {
-          return data.months as Record<number, MonthLogistikData>;
+          return markFetchedMonths(data.months as Record<number, MonthLogistikData>);
         }
       }
 
-      const legacyYear = await resolveLegacyYear(schoolDocId);
+      const legacyYear = await withFirestoreTimeout(resolveLegacyYear(schoolDocId), 6000, 'resolveLegacyYear');
       if (fiscalYear !== legacyYear) {
         return null;
       }
@@ -1388,20 +1501,20 @@ export async function fetchLogistikFromFirestore(
 
     // 2. Fallback dokumen lama hanya untuk tahun legacy
     const logistikDocRef = doc(db, 'logistik_data', schoolDocId);
-    const snap = await getDoc(logistikDocRef);
+    const snap = await withFirestoreTimeout(getDoc(logistikDocRef), 8000, 'fetchLegacyLogistik');
     if (snap.exists()) {
       const data = snap.data();
       if (data && data.months) {
-        return data.months as Record<number, MonthLogistikData>;
+        return markFetchedMonths(data.months as Record<number, MonthLogistikData>);
       }
     }
 
     const schoolDocRef = doc(db, 'schools', schoolDocId);
-    const schoolSnap = await getDoc(schoolDocRef);
+    const schoolSnap = await withFirestoreTimeout(getDoc(schoolDocRef), 8000, 'fetchSchoolLogistik');
     if (schoolSnap.exists()) {
       const schoolData = schoolSnap.data() as SchoolCloudData;
       if (schoolData && schoolData.logistikStore) {
-        return schoolData.logistikStore;
+        return markFetchedMonths(schoolData.logistikStore);
       }
     }
 
@@ -1410,7 +1523,7 @@ export async function fetchLogistikFromFirestore(
     if (err?.code === 'permission-denied') {
       console.warn('Firestore logistik fetch dilewati karena permission rules atau mode offline');
     } else if (isOfflineError(err)) {
-      console.warn('Firestore logistik fetch ditunda (mode offline):', err?.message || err);
+      console.warn('Firestore logistik fetch ditunda (mode offline/timeout):', err?.message || err);
     } else {
       console.error('Error mengambil data logistik dari Firestore:', err);
     }
