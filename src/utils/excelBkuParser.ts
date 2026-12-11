@@ -8,7 +8,6 @@ import { CrossMonthMatchEngine, buildCumulativeRKASPool } from './crossMonthSmar
 import {
   hasOfficialBnuNumber,
   isNonBnuTaxOrUnwantedEntry,
-  isTaxOrNonSpendingBkuLine,
   isUnwantedPemasukanEntry,
   isWhitelistedNonBnuEntry
 } from './bkuTaxFilter';
@@ -293,10 +292,6 @@ export function parseBKUExcelWorkbook(
     ) {
       continue;
     }
-    // Skip tax transfer / withholding / non-spending lines (Terima/Setor Pembelian, Pungut Pajak, PPN/PPh, bunga)
-    if (isTaxOrNonSpendingBkuLine(uraian)) {
-      continue;
-    }
 
     // Extract amounts
     const pengeluaranRaw = row[colPengeluaran];
@@ -309,12 +304,7 @@ export function parseBKUExcelWorkbook(
       continue;
     }
 
-    // Skip unwanted Pemasukan rows starting with Terima/Setor/Pungut/Potong that are not official BOSP funding
-    if (penerimaan > 0 && pengeluaran === 0 && isUnwantedPemasukanEntry(uraian)) {
-      continue;
-    }
-
-    // Standardize No Bukti & terapkan aturan tanpa-BNU
+    // Standardize No Bukti & terapkan aturan tunggal 1 lapis berbasis No. BNU
     let standardizedNoBukti = noBuktiStr;
     if (!standardizedNoBukti || standardizedNoBukti === '-' || standardizedNoBukti === '0') {
       standardizedNoBukti = '-';
@@ -325,8 +315,12 @@ export function parseBKUExcelWorkbook(
       }
     }
 
-    // Setiap baris tanpa nomor BNU di luar whitelist resmi (Saldo Bank/Tunai, Bunga Bank, Pajak Bunga, Saldo Awal, Dana BOSP/SiLPA)
-    // dikategorikan sebagai pungut/setor pajak dan otomatis diabaikan.
+    // Pemasukan tanpa BNU hanya lolos jika merupakan penerimaan sah (Saldo Awal/Bank/Tunai, Dana BOSP/SiLPA, Bunga Bank)
+    if (penerimaan > 0 && pengeluaran === 0 && !hasOfficialBnuNumber(standardizedNoBukti) && isUnwantedPemasukanEntry(uraian)) {
+      continue;
+    }
+
+    // Aturan tunggal: transaksi tanpa nomor BNU di luar pengecualian resmi otomatis dianggap pungut/bayar pajak
     if (isNonBnuTaxOrUnwantedEntry(standardizedNoBukti, uraian)) {
       continue;
     }

@@ -7,7 +7,6 @@ import {
   hasOfficialBnuNumber,
   isLegitimateBkuPemasukan,
   isNonBnuTaxOrUnwantedEntry,
-  isTaxOrNonSpendingBkuLine,
   isUnwantedPemasukanEntry,
   isWhitelistedNonBnuEntry
 } from './bkuTaxFilter';
@@ -299,10 +298,10 @@ function isTransactionAnchorLine(lineText: string, items: SpatialTextItem[]): bo
   // 1. Saldo Awal
   if (isSaldoAwalLine(t)) return true;
 
-  // 2. Baris Terima / Setor / Pungut / Potong (Pajak, SIPLah, Bunga Bank, Pajak Bunga, Terima Pembelian)
-  // Tetap dijadikan pemisah blok agar tidak menempel ke transaksi belanja di atasnya, lalu disaring.
+  // 2. Baris Terima / Setor / Pungut / Potong / Bayar (Pajak, SIPLah, Bunga Bank, Pajak Bunga)
+  // Tetap dijadikan pemisah blok agar tidak menempel ke transaksi belanja di atasnya.
   if (
-    /^(?:Terima|Setor|Pungut|Pemungutan|Potong|Pemotongan)\b/i.test(t) ||
+    /^(?:Terima|Setor|Pungut|Pemungutan|Potong|Pemotongan|Bayar|Setoran)\b/i.test(t) ||
     /^Bunga\s+Bank/i.test(t) ||
     /^Pajak\s+Bunga/i.test(t)
   ) {
@@ -521,11 +520,7 @@ export async function parseBKUPDFPrecision(
       continue;
     }
 
-    // Abaikan baris pungut/terima/setor pajak (termasuk "Terima  Pembelian...", "Setor  Pembelian...")
-    // sebelum masuk ke proses ekstraksi kolom & pewarisan No. BKU
-    if (isTaxOrNonSpendingBkuLine(combinedLineText)) {
-      continue;
-    }
+    // Lanjutkan ekstraksi kolom & No. Bukti agar penyaringan ditentukan 1 lapis oleh keberadaan No. BNU / whitelist
 
     // ==========================================
     // SPATIAL COLUMN CLUSTERING (Precise 2D Geometry)
@@ -677,19 +672,19 @@ export async function parseBKUPDFPrecision(
       strictNoBukti = extractStrictNoBukti(combinedLineText);
     }
 
-    // No Bukti inheritance for multi-item batches
+    // No Bukti inheritance for multi-item batches (cegah baris pajak/non-BNU mewarisi BNU transaksi atasnya)
     const isSpecialNonSpendingLine =
-      isTaxOrNonSpendingBkuLine(combinedLineText) ||
       isWhitelistedNonBnuEntry(combinedLineText) ||
-      /^(?:terima|setor|pungut|pemungutan|potong|saldo|bunga|pajak)/i.test(combinedLineText.trim()) ||
-      /\b(?:ppn|pph|siplah)\b/i.test(combinedLineText);
+      /^(?:terima|setor|pungut|pemungutan|potong|pemotongan|bayar|setoran|saldo|bunga|pajak)\b/i.test(combinedLineText.trim()) ||
+      /\b(?:ppn|pph|siplah|pb1|ntpn)\b/i.test(combinedLineText);
 
     if (strictNoBukti) {
       lastKnownNoBukti = strictNoBukti;
       lastKnownKodeRekening = kodeRekening !== '-' ? kodeRekening : lastKnownKodeRekening;
       lastKnownKodeKegiatan = kodeKegiatan || lastKnownKodeKegiatan;
+    } else if (isSpecialNonSpendingLine) {
+      lastKnownNoBukti = null;
     } else if (
-      !isSpecialNonSpendingLine &&
       kodeKegiatan &&
       lastKnownKodeKegiatan === kodeKegiatan &&
       lastKnownNoBukti
@@ -891,12 +886,8 @@ export async function parseBKUPDFPrecision(
 
     const rawOrUraian = row.rawText || row.uraian;
 
-    // Skip tax transfer / bunga / non-BNU entries outside whitelist (Terima/Setor Pembelian, Penyiapan, Pelaksanaan, Pemeliharaan, Pengadaan, dll.)
-    if (
-      isTaxOrNonSpendingBkuLine(rawOrUraian) ||
-      isTaxOrNonSpendingBkuLine(row.uraian) ||
-      isNonBnuTaxOrUnwantedEntry(row.noBukti, rawOrUraian)
-    ) {
+    // Aturan tunggal 1 lapis berbasis No. BNU: semua transaksi tanpa No. BNU di luar whitelist otomatis dianggap pajak/non-belanja
+    if (isNonBnuTaxOrUnwantedEntry(row.noBukti, rawOrUraian)) {
       continue;
     }
 

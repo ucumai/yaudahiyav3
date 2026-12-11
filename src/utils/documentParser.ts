@@ -6,7 +6,6 @@ import {
   hasOfficialBnuNumber,
   isLegitimateBkuPemasukan,
   isNonBnuTaxOrUnwantedEntry,
-  isTaxOrNonSpendingBkuLine,
   isUnwantedPemasukanEntry
 } from './bkuTaxFilter';
 import * as XLSX from 'xlsx';
@@ -147,19 +146,11 @@ export function mergeBKUWithRKAS(
       continue;
     }
 
-    // Check for tax / non-spending lines (close previous block first so tax lines never bleed into previous block)
-    if (isTaxOrNonSpendingBkuLine(trimmed)) {
-      if (curBlock) {
-        blocks.push(curBlock);
-        curBlock = null;
-      }
-      continue;
-    }
-
-    // Check if line is anchored by a date, Saldo, Bunga Bank, Pajak Bunga, or Terima/Setor/Pungut boundary
+    // Check if line is anchored by a date, Saldo, Bunga Bank, Pajak Bunga, or Terima/Setor/Pungut/Bayar boundary
+    // so non-BNU rows always form separate blocks and never bleed into an adjacent BNU transaction
     const dateMatch = trimmed.match(/\b(\d{2}[-/]\d{2}[-/]\d{4})\b/);
     const isSaldoAwal = /saldo\s*(?:bank|tunai|kas|awal)/i.test(trimmed);
-    const isBoundaryLine = /^(?:terima|setor|pungut|pemungutan|potong|pemotongan|bunga\s+bank|pajak\s+bunga|jasa\s+giro)\b/i.test(trimmed);
+    const isBoundaryLine = /^(?:terima|setor|pungut|pemungutan|potong|pemotongan|bayar|setoran|bunga\s+bank|pajak\s+bunga|jasa\s+giro)\b/i.test(trimmed);
 
     if (dateMatch || isSaldoAwal || isBoundaryLine) {
       if (curBlock) blocks.push(curBlock);
@@ -177,9 +168,6 @@ export function mergeBKUWithRKAS(
 
   for (const block of blocks) {
     const combined = block.lines.join(' ');
-    if (!block.isSaldoAwal && isTaxOrNonSpendingBkuLine(combined)) {
-      continue;
-    }
 
     // 5) NO BUKTI
     const bnuMatch = combined.match(/\b([A-Z]{2,4}\s*[-/]?\s*\d{1,5})\b/i);
@@ -309,7 +297,6 @@ export function mergeBKUWithRKAS(
     if (
       uraian &&
       (penerimaan > 0 || pengeluaran > 0) &&
-      !isTaxOrNonSpendingBkuLine(uraian) &&
       !isNonBnuTaxOrUnwantedEntry(noBukti, uraian) &&
       !(isPemasukan && isUnwantedPemasukanEntry(uraian))
     ) {

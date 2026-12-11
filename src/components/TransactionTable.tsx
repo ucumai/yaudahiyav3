@@ -945,7 +945,7 @@ export const TransactionTable: React.FC<TransactionTableProps> = ({
                           {isTaxOrNonSpendingTransaction(item) && (
                             <span
                               className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-300"
-                              title="Baris ini terdeteksi sebagai pungutan/setoran pajak pembelanjaan (non-belanja). Gunakan tombol Bersihkan Pajak di atas untuk menghapusnya sekaligus."
+                              title="Baris ini tidak memiliki nomor BNU (di luar pengecualian resmi) sehingga terdeteksi sebagai transaksi pungut/bayar pajak. Gunakan tombol Bersihkan Pajak di atas untuk menghapusnya sekaligus."
                             >
                               <AlertTriangle className="w-2.5 h-2.5 text-amber-600" />
                               Terdeteksi Pajak
@@ -1320,17 +1320,13 @@ export const TransactionTable: React.FC<TransactionTableProps> = ({
                 <AlertTriangle className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-slate-900">Bersihkan Baris Pajak Terdeteksi?</h3>
+                <h3 className="text-sm font-bold text-slate-900">Bersihkan Transaksi Non-BNU (Pajak)?</h3>
                 <p className="text-xs text-slate-600 mt-1 leading-relaxed">
                   Ditemukan{' '}
                   {taxDetectionSummary.transactionCount > 0 && (
                     <strong>{taxDetectionSummary.transactionCount} transaksi</strong>
-                  )}
-                  {taxDetectionSummary.transactionCount > 0 && taxDetectionSummary.subItemCount > 0 && ' dan '}
-                  {taxDetectionSummary.subItemCount > 0 && (
-                    <strong>{taxDetectionSummary.subItemCount} rincian item</strong>
                   )}{' '}
-                  pungutan/terima/setor pajak atau baris non-BNU (seperti awalan <em>Terima/Setor Pembelian</em>, <em>Setor Penyiapan</em>, <em>Pelaksanaan</em>, <em>Pemeliharaan</em>, <em>Pengadaan</em>) pada bulan ini. Saldo Awal, Saldo Bank/Tunai, Bunga Bank, Pajak Bunga, Penerimaan Dana BOSP/SiLPA, dan seluruh belanja ber-BNU tetap dipertahankan.
+                  tanpa nomor BNU di luar pengecualian resmi (dikategorikan sebagai pungut/bayar pajak) pada bulan ini. Seluruh belanja ber-BNU, Saldo Awal, Saldo Bank/Tunai, Bunga Bank, Pajak Bunga, dan Penerimaan Dana BOSP/SiLPA tetap dipertahankan.
                 </p>
               </div>
             </div>
