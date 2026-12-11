@@ -107,18 +107,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'Generator Kwitansi BNU',
       shortLabel: 'Kwitansi BNU',
       icon: Receipt,
-      badge: 'Nonaktif',
-      badgeColor: 'bg-slate-800 text-slate-500 border border-slate-700/40',
-      disabled: true
+      badge: 'Aktif',
+      badgeColor: 'bg-purple-500/20 text-purple-300 border border-purple-500/30',
+      disabled: false
     },
     {
       id: 'lpj-eskul' as SpjSubTab,
       label: 'LPJ Ekstrakurikuler',
       shortLabel: 'LPJ Eskul',
       icon: Trophy,
-      badge: 'Nonaktif',
-      badgeColor: 'bg-slate-800 text-slate-500 border border-slate-700/40',
-      disabled: true
+      badge: 'Aktif',
+      badgeColor: 'bg-teal-500/20 text-teal-300 border border-teal-500/30',
+      disabled: false
     },
     {
       id: 'lpj-konsumsi' as SpjSubTab,
@@ -134,9 +134,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'Tanda Terima Honor & Gaji',
       shortLabel: 'Honor & Gaji',
       icon: CreditCard,
-      badge: 'Nonaktif',
-      badgeColor: 'bg-slate-800 text-slate-500 border border-slate-700/40',
-      disabled: true
+      badge: 'Aktif',
+      badgeColor: 'bg-blue-500/20 text-blue-300 border border-blue-500/30',
+      disabled: false
     },
     {
       id: 'sptjb' as SpjSubTab,
