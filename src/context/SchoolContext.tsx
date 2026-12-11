@@ -5,6 +5,8 @@ export interface SchoolContextValue {
   schoolId: string;
   role: SchoolRole;
   readOnly: boolean;
+  fiscalYear: string;
+  availableYears: string[];
 }
 
 export const SchoolContext = createContext<SchoolContextValue | null>(null);

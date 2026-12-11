@@ -46,7 +46,9 @@ export const EskulReportModal: React.FC<EskulReportModalProps> = ({
   metadata,
   bkuData
 }) => {
-  const { schoolId } = useSchool();
+  const { schoolId, fiscalYear } = useSchool();
+  const activeYear = (metadata.tahunAnggaran || '').match(/(20\d{2})/)?.[1] || fiscalYear || '2026';
+  const activeTp = metadata.tahunAnggaran || `${(parseInt(activeYear, 10) || 2026) - 1}/${activeYear}`;
   const printRef = useRef<HTMLDivElement>(null);
   const [docType, setDocType] = useState<'proker_tahunan' | 'lpj_realisasi'>('proker_tahunan');
   const isPramuka = (eskul?.namaEskul || '').toLowerCase().includes('pramuka') || eskul?.kategori === 'Kepanduan';
@@ -208,7 +210,7 @@ export const EskulReportModal: React.FC<EskulReportModalProps> = ({
     const prevTitle = document.title;
     const cleanEskulName = (eskul?.namaEskul || 'Ekstrakurikuler').replace(/[^a-zA-Z0-9]/g, '_');
     const docName = docType === 'proker_tahunan' ? 'Program_Kerja_Tahunan' : 'LPJ_Tahunan';
-    document.title = `${docName}_${cleanEskulName}_${(metadata.tahunAnggaran || '2025_2026').replace(/[^a-zA-Z0-9]/g, '_')}`;
+    document.title = `${docName}_${cleanEskulName}_${activeTp.replace(/[^a-zA-Z0-9]/g, '_')}`;
     window.print();
     setTimeout(() => {
       document.title = prevTitle;
@@ -222,7 +224,7 @@ export const EskulReportModal: React.FC<EskulReportModalProps> = ({
     const reportText = `
 LAPORAN PERTANGGUNGJAWABAN (LPJ) TAHUNAN
 KEGIATAN EKSTRAKURIKULER ${(eskul?.namaEskul || '').toUpperCase()}
-TAHUN PELAJARAN 2025/2026
+TAHUN PELAJARAN ${activeTp}
 ${(metadata?.namaSekolah || '').toUpperCase()}
 
 I. IDENTITAS EKSTRAKURIKULER
@@ -259,7 +261,7 @@ Pelatih: ${eskul?.namaPelatih || '-'}
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `LPJ_Tahunan_${(eskul?.namaEskul || 'Eskul').replace(/[^a-zA-Z0-9]/g, '_')}_2025_2026.txt`;
+    a.download = `LPJ_Tahunan_${(eskul?.namaEskul || 'Eskul').replace(/[^a-zA-Z0-9]/g, '_')}_${activeTp.replace(/[^a-zA-Z0-9]/g, '_')}.txt`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -783,7 +785,7 @@ Pelatih: ${eskul?.namaPelatih || '-'}
                   EKSTRAKURIKULER: {eskul.namaEskul.toUpperCase()}
                 </p>
                 <p className="text-[11px] text-black font-medium">
-                  Tahun Pelajaran {metadata.tahunAnggaran || '2025/2026'} &bull; Sumber Anggaran: Dana BOSP ({metadata.sumberDana})
+                  Tahun Pelajaran {activeTp} &bull; Sumber Anggaran: Dana BOSP ({metadata.sumberDana})
                 </p>
               </div>
 
@@ -1030,7 +1032,7 @@ Pelatih: ${eskul?.namaPelatih || '-'}
               {/* LEMBAR PENGESAHAN RESMI (3 TANDA TANGAN) */}
               <div className="pt-6 space-y-6 break-inside-avoid print:pt-4 text-black">
                 <div className="flex justify-end text-xs">
-                  <span>{metadata.kabupatenKota?.replace('Kab. ', '')?.replace('Kota ', '')}, 28 Februari 2026</span>
+                  <span>{metadata.kabupatenKota?.replace('Kab. ', '')?.replace('Kota ', '')}, {metadata.bulanTahun ? `28 ${metadata.bulanTahun}` : `28 Februari ${activeYear}`}</span>
                 </div>
 
                 <div className="grid grid-cols-2 gap-8 text-xs text-center">

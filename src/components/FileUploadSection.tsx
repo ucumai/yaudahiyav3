@@ -58,7 +58,7 @@ export const FileUploadSection: React.FC<FileUploadSectionProps> = ({
   onDeleteMonth,
   onRenameMonth,
 }) => {
-  const { readOnly } = useSchool();
+  const { readOnly, fiscalYear } = useSchool();
   const [activeTab, setActiveTab] = useState<'upload' | 'paste'>('upload');
   const [bkuFile, setBkuFile] = useState<File | null>(null);
   const [rkasFile, setRkasFile] = useState<File | null>(null);
@@ -361,7 +361,7 @@ export const FileUploadSection: React.FC<FileUploadSectionProps> = ({
 
       if (generatedData.length === 0 && rkasCatalog && rkasCatalog.length > 0) {
         generatedData = rkasCatalog.map((item, idx) => ({
-          tanggal: `15-${String(activeMonthIndex).padStart(2, '0')}-2026`,
+          tanggal: `15-${String(activeMonthIndex || 2).padStart(2, '0')}-${fiscalYear}`,
           no_bku: `RKAS-${String(idx + 1).padStart(3, '0')}`,
           tipe_transaksi: 'Pengeluaran',
           total_pemasukan_bku: 0,

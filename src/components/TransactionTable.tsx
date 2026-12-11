@@ -87,7 +87,7 @@ export const TransactionTable: React.FC<TransactionTableProps> = ({
     defaultMode: 'guru' | 'tukang' | 'manual';
   } | null>(null);
 
-  const { schoolId, readOnly } = useSchool();
+  const { schoolId, readOnly, fiscalYear } = useSchool();
 
   // Murni hanya ambil data dari Master Eskul yang diinput pengguna
   const effectiveEskulList = useMemo(() => {
@@ -104,27 +104,27 @@ export const TransactionTable: React.FC<TransactionTableProps> = ({
   }, [teachers, schoolId]);
 
   const [perbaikanStore, setPerbaikanStore] = useState<Record<number, MonthPerbaikanData>>(() => {
-    const saved = readLS<Record<number, MonthPerbaikanData>>(schoolId, 'perbaikan_store_v2', {});
+    const saved = readLS<Record<number, MonthPerbaikanData>>(schoolId, 'perbaikan_store_v2', {}, fiscalYear);
     return saved && typeof saved === 'object' ? saved : {};
   });
 
   useEffect(() => {
     let mounted = true;
-    const saved = readLS<Record<number, MonthPerbaikanData>>(schoolId, 'perbaikan_store_v2', {});
+    const saved = readLS<Record<number, MonthPerbaikanData>>(schoolId, 'perbaikan_store_v2', {}, fiscalYear);
     if (saved && typeof saved === 'object' && Object.keys(saved).length > 0) {
       setPerbaikanStore(saved);
     }
-    fetchPerbaikanFromFirestore(schoolId)
+    fetchPerbaikanFromFirestore(schoolId, fiscalYear)
       .then((remote) => {
         if (!mounted || !remote || typeof remote !== 'object') return;
         setPerbaikanStore(remote);
-        writeLS(schoolId, 'perbaikan_store_v2', remote);
+        writeLS(schoolId, 'perbaikan_store_v2', remote, fiscalYear);
       })
       .catch(() => {});
     return () => {
       mounted = false;
     };
-  }, [schoolId]);
+  }, [schoolId, fiscalYear]);
 
   const effectiveTukangList = useMemo(
     () => extractTukangFromPerbaikanStore(perbaikanStore, activeMonthIndex),
@@ -241,8 +241,9 @@ export const TransactionTable: React.FC<TransactionTableProps> = ({
 
   // Add New Parent Transaction
   const handleAddParentTransaction = () => {
+    const mm = String(activeMonthIndex || 2).padStart(2, '0');
     const newTrans: TransaksiBKU = {
-      tanggal: '06-02-2026',
+      tanggal: `06-${mm}-${fiscalYear}`,
       no_bku: `BNU${String(data.length + 1).padStart(2, '0')}`,
       tipe_transaksi: 'Pengeluaran',
       total_pemasukan_bku: 0,

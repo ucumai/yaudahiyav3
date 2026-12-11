@@ -1238,7 +1238,10 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
   const [pramukaMaterialFilter, setPramukaMaterialFilter] = useState<'all' | 'penggalang' | 'siaga'>('all');
 
   // Firestore Sync & School Context
-  const { schoolId, readOnly } = useSchool();
+  const { schoolId, readOnly, fiscalYear } = useSchool();
+  const activeYear = (metadata.tahunAnggaran || '').match(/(20\d{2})/)?.[1] || fiscalYear || '2026';
+  const activeYearNum = parseInt(activeYear, 10) || 2026;
+  const activeTp = metadata.tahunAnggaran || `${activeYearNum - 1}/${activeYearNum}`;
   const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>('idle');
   const [isSubmittingCloud, setIsSubmittingCloud] = useState<boolean>(false);
   const isSwitchingRef = useRef<boolean>(false);
@@ -1247,9 +1250,9 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
   const [isAiGenerating, setIsAiGenerating] = useState<boolean>(false);
   const [aiSuccessMessage, setAiSuccessMessage] = useState<string | null>(null);
 
-  // Store eskul records per recordKey `${monthIndex}_${eskulId}`
+  // Store eskul records per recordKey `${monthIndex}_${eskulId}` (diisolasi per schoolId & fiscalYear)
   const [eskulStore, setEskulStore] = useState<Record<string, MonthEskulRecord>>(() => {
-    const saved = readLS<Record<string, MonthEskulRecord>>(schoolId, 'eskul_store', {});
+    const saved = readLS<Record<string, MonthEskulRecord>>(schoolId, 'eskul_store', {}, fiscalYear);
     return saved && typeof saved === 'object' ? saved : {};
   });
 
@@ -1443,7 +1446,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
     const safeEskul = eskul || currentEskul || fallbackEmptyEskul;
     const template = DYNAMIC_PROGRAM_TEMPLATES[eskulTypeKey] || DYNAMIC_PROGRAM_TEMPLATES.tari;
     const monthName = NAMA_BULAN[monthIdx];
-    const year = metadata.tahunAnggaran || '2025';
+    const year = activeYear;
 
     // Dapatkan data BKU target bulan ini (targetMonthNum is 1 to 12)
     const targetMonthNum = monthIdx + 1;
@@ -1730,15 +1733,20 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
   // Teks Pendahuluan Terpadu Khusus Pramuka SD (Siaga & Penggalang)
   const pendahuluanText = useMemo(() => {
     if (isPramukaEskul) {
-      return `Pendidikan kepramukaan di Gugus Depan / Pangkalan ${metadata.namaSekolah || 'SD Negeri'} diselenggarakan secara terpadu membina 2 (dua) tingkatan usia peserta didik: (1) Perindukan Siaga (Kelas 1–3 SD) yang menitikberatkan pada pembentukan budi pekerti luhur, keceriaan, kasih sayang terhadap keluarga, kepatuhan pada aturan, serta pembiasaan hidup tertib dan rukun sesuai kode kehormatan Dwi Satya dan Dwi Darma; serta (2) Pasukan Penggalang (Kelas 4–6 SD) yang menitikberatkan pada pembentukan kepemimpinan beregu mandiri (patrol system), kedisiplinan baris-berbaris, ketahanan fisik mental, dan penguasaan teknik kepramukaan (Tekpram) berlandaskan Tri Satya dan Dasa Darma. Pada bulan ${NAMA_BULAN[currentMonthIndex]} ${metadata.tahunAnggaran || '2025/2026'}, seluruh pembinaan terlaksana harmonis mendukung penguatan karakter Profil Pelajar Pancasila.`;
+      return `Pendidikan kepramukaan di Gugus Depan / Pangkalan ${metadata.namaSekolah || 'SD Negeri'} diselenggarakan secara terpadu membina 2 (dua) tingkatan usia peserta didik: (1) Perindukan Siaga (Kelas 1–3 SD) yang menitikberatkan pada pembentukan budi pekerti luhur, keceriaan, kasih sayang terhadap keluarga, kepatuhan pada aturan, serta pembiasaan hidup tertib dan rukun sesuai kode kehormatan Dwi Satya dan Dwi Darma; serta (2) Pasukan Penggalang (Kelas 4–6 SD) yang menitikberatkan pada pembentukan kepemimpinan beregu mandiri (patrol system), kedisiplinan baris-berbaris, ketahanan fisik mental, dan penguasaan teknik kepramukaan (Tekpram) berlandaskan Tri Satya dan Dasa Darma. Pada bulan ${NAMA_BULAN[currentMonthIndex]} ${activeTp}, seluruh pembinaan terlaksana harmonis mendukung penguatan karakter Profil Pelajar Pancasila.`;
     }
     return activeRecord?.programConfig?.latarBelakang || '';
-  }, [isPramukaEskul, metadata.namaSekolah, metadata.tahunAnggaran, currentMonthIndex, activeRecord?.programConfig?.latarBelakang]);
+  }, [isPramukaEskul, metadata.namaSekolah, activeTp, currentMonthIndex, activeRecord?.programConfig?.latarBelakang]);
 
   // Helper to fetch from Firestore on mount & subscribe realtime (async-unmount-safe)
   useEffect(() => {
     let isCancelled = false;
     let unsubscribe: (() => void) | undefined;
+
+    const localInitial = readLS<Record<string, MonthEskulRecord>>(schoolId, 'eskul_store', {}, fiscalYear);
+    const safeLocal = localInitial && typeof localInitial === 'object' ? localInitial : {};
+    eskulStoreRef.current = safeLocal;
+    setEskulStore(safeLocal);
 
     const applyRemoteEskulPayload = (payload: {
       records?: Record<string, MonthEskulRecord>;
@@ -1749,7 +1757,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
         const merged = { ...eskulStoreRef.current, ...payload.records };
         eskulStoreRef.current = merged;
         setEskulStore(merged);
-        writeLS(schoolId, 'eskul_store', merged);
+        writeLS(schoolId, 'eskul_store', merged, fiscalYear);
 
         const activeKey = currentRecordKeyRef.current;
         const remoteActive = payload.records[activeKey];
@@ -1765,7 +1773,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
 
     async function loadCloudData() {
       try {
-        const cloudData = await fetchEskulFromFirestore(schoolId);
+        const cloudData = await fetchEskulFromFirestore(schoolId, fiscalYear);
         if (isCancelled) return;
         if (cloudData) {
           applyRemoteEskulPayload(cloudData);
@@ -1783,7 +1791,8 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
         },
         (status) => {
           if (!isCancelled) setCloudSyncStatus(status);
-        }
+        },
+        fiscalYear
       );
 
       if (isCancelled && unsubscribe) {
@@ -1800,7 +1809,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
         unsubscribe = undefined;
       }
     };
-  }, [schoolId]);
+  }, [schoolId, fiscalYear]);
 
   // ZERO-STALL SWITCH LOGIC: When month or eskul changes, cleanly switch data
   const handleSelectMonthAndEskul = (targetMonth: number, targetEskulId: string) => {
@@ -1873,10 +1882,11 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
       setEskulStore(newStore);
       setActiveRecord(updatedRecord);
 
-      writeLS(schoolId, 'eskul_store', newStore);
+      writeLS(schoolId, 'eskul_store', newStore, fiscalYear);
 
       await saveEskulRecordToFirestore(schoolId, currentRecordKey, updatedRecord, masterSiswaEskulMap, (status) =>
-        setCloudSyncStatus(status)
+        setCloudSyncStatus(status),
+        fiscalYear
       );
     } catch (error) {
       console.error('Error submitting eskul record to Firebase:', error);
@@ -1906,10 +1916,11 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
     setEskulStore(newStore);
     setActiveRecord(updatedRecord);
 
-    writeLS(schoolId, 'eskul_store', newStore);
+    writeLS(schoolId, 'eskul_store', newStore, fiscalYear);
 
     await saveEskulRecordToFirestore(schoolId, currentRecordKey, updatedRecord, masterSiswaEskulMap, (status) =>
-      setCloudSyncStatus(status)
+      setCloudSyncStatus(status),
+      fiscalYear
     );
   };
 
@@ -1949,7 +1960,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
     XLSX.utils.book_append_sheet(wb, ws, 'Presensi_Siswa');
     XLSX.writeFile(
       wb,
-      `Presensi_${currentEskul.namaEskul.replace(/[^a-zA-Z0-9]/g, '_')}_${NAMA_BULAN[currentMonthIndex]}_${metadata.tahunAnggaran || '2025'}.xlsx`
+      `Presensi_${currentEskul.namaEskul.replace(/[^a-zA-Z0-9]/g, '_')}_${NAMA_BULAN[currentMonthIndex]}_${activeYear}.xlsx`
     );
   };
 
@@ -2023,7 +2034,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
 
         // Auto sync updated student roster to Firebase
         if (!readOnly) {
-          saveEskulMasterSiswaToFirestore(schoolId, updatedMasterMap);
+          saveEskulMasterSiswaToFirestore(schoolId, updatedMasterMap, undefined, fiscalYear);
         }
 
         alert(`Berhasil mengimpor ${newPresensiSiswa.length} data siswa untuk eskul ${currentEskul.namaEskul}!`);
@@ -2229,7 +2240,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
     const eskulNama = currentEskul.namaEskul;
     const sekolahNama = metadata.namaSekolah || 'Sekolah Dasar';
     const bulanNama = NAMA_BULAN[currentMonthIndex];
-    const tahun = metadata.tahunAnggaran || '2025';
+    const tahun = activeYear;
     const totalSiswa = activeRecord.presensiSiswaList.length;
 
     // Hitung rata-rata presensi kehadiran siswa aktif
@@ -2408,7 +2419,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
               <div className="flex items-center gap-2">
                 <Calendar className="w-4 h-4 text-indigo-600" />
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                  Pilih Bulan Kegiatan (Tahun {metadata.tahunAnggaran || '2025'}):
+                  Pilih Bulan Kegiatan (Tahun {activeYear}):
                 </span>
               </div>
               <span className="text-[11px] font-medium text-slate-500">
@@ -2580,7 +2591,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                     </span>
                   </div>
                   <p className="text-xs text-amber-800 mt-1.5 leading-relaxed">
-                    Pada BKU bulan <strong>{NAMA_BULAN[currentMonthIndex]} {metadata.tahunAnggaran || '2025'}</strong>, tidak ditemukan transaksi honor bertag atau berkorelasi dengan ekstrakurikuler <strong>{currentEskul.namaEskul}</strong>. Daftar hadir dan honor otomatis disetel <strong>0 Volume</strong> agar data tidak stall dan mencegah pelaporan SPJ fiktif.
+                    Pada BKU bulan <strong>{NAMA_BULAN[currentMonthIndex]} {activeYear}</strong>, tidak ditemukan transaksi honor bertag atau berkorelasi dengan ekstrakurikuler <strong>{currentEskul.namaEskul}</strong>. Daftar hadir dan honor otomatis disetel <strong>0 Volume</strong> agar data tidak stall dan mencegah pelaporan SPJ fiktif.
                   </p>
                   {/* Tombol pintas jika ada eskul lain yang punya alokasi honor di bulan ini */}
                   {effectiveEskulList.some((e) => e.id !== currentEskul.id && findHonorTransactionsForEskul(e, currentMonthTransactions).length > 0) && (
@@ -2611,7 +2622,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                 <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
                 <div>
                   <span className="text-xs font-bold text-emerald-950 block">
-                    Terhubung Otomatis dengan Transaksi BKU ({NAMA_BULAN[currentMonthIndex]} {metadata.tahunAnggaran || '2025'})
+                    Terhubung Otomatis dengan Transaksi BKU ({NAMA_BULAN[currentMonthIndex]} {activeYear})
                   </span>
                   <span className="text-[11px] text-emerald-700">
                     No. BKU: <strong>{currentEskulTransactions[0]?.no_bku || '-'}</strong> ({currentEskulTransactions[0]?.tanggal || '-'}) &bull; Uraian: &ldquo;{currentEskulTransactions[0]?.keterangan || '-'}&rdquo;
@@ -2633,7 +2644,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
               <div>
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                   <UserCheck className="w-4 h-4 text-indigo-600" />
-                  Daftar Hadir Pelatih Ekstrakurikuler ({NAMA_BULAN[currentMonthIndex]} {metadata.tahunAnggaran || '2025'})
+                  Daftar Hadir Pelatih Ekstrakurikuler ({NAMA_BULAN[currentMonthIndex]} {activeYear})
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Centang kehadiran pada Minggu I - IV untuk menghitung Volume kehadiran secara otomatis.
@@ -2792,7 +2803,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                     <div className="flex items-center gap-2">
                       <Calendar className="w-4 h-4 text-indigo-600 shrink-0" />
                       <span className="font-bold text-slate-900">
-                        Jadwal Program Tahunan (PROTA) Bulan {NAMA_BULAN[currentMonthIndex]} {metadata.tahunAnggaran || '2025/2026'}:
+                        Jadwal Program Tahunan (PROTA) Bulan {NAMA_BULAN[currentMonthIndex]} {activeTp}:
                       </span>
                     </div>
                     <div className="flex items-center gap-1 text-[11px]">
@@ -3224,7 +3235,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                 Daftar Hadir Siswa Ekstrakurikuler {currentEskul.namaEskul}
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Bulan : {NAMA_BULAN[currentMonthIndex]} {metadata.tahunAnggaran || '2025'} &bull; Terdaftar {activeRecord.presensiSiswaList.length} Siswa
+                Bulan : {NAMA_BULAN[currentMonthIndex]} {activeYear} &bull; Terdaftar {activeRecord.presensiSiswaList.length} Siswa
               </p>
             </div>
 
@@ -3546,11 +3557,11 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
               <p className="text-slate-700 text-justify">
                 {isPramukaEskul ? (
                   <>
-                    Berdasarkan Matriks Program Kerja Tahunan yang telah disahkan, pada bulan <strong>{NAMA_BULAN[currentMonthIndex]} {metadata.tahunAnggaran || '2025/2026'}</strong> telah direalisasikan <strong>4 (empat) kali pertemuan latihan rutin mingguan</strong> secara terprogram dan berjenjang meliputi pembinaan <strong>Perindukan Siaga (Kelas 1–3)</strong> dan <strong>Pasukan Penggalang (Kelas 4–6)</strong> dengan rincian materi:
+                    Berdasarkan Matriks Program Kerja Tahunan yang telah disahkan, pada bulan <strong>{NAMA_BULAN[currentMonthIndex]} {activeTp}</strong> telah direalisasikan <strong>4 (empat) kali pertemuan latihan rutin mingguan</strong> secara terprogram dan berjenjang meliputi pembinaan <strong>Perindukan Siaga (Kelas 1–3)</strong> dan <strong>Pasukan Penggalang (Kelas 4–6)</strong> dengan rincian materi:
                   </>
                 ) : (
                   <>
-                    Berdasarkan Matriks Program Kerja Tahunan yang telah disahkan, pada bulan <strong>{NAMA_BULAN[currentMonthIndex]} {metadata.tahunAnggaran || '2025/2026'}</strong> telah direalisasikan <strong>4 (empat) kali pertemuan latihan rutin mingguan</strong> secara terprogram dan mendalam untuk mencapai ketuntasan pembinaan karakter, kedisiplinan, serta kecakapan teknis peserta didik, dengan rincian materi:
+                    Berdasarkan Matriks Program Kerja Tahunan yang telah disahkan, pada bulan <strong>{NAMA_BULAN[currentMonthIndex]} {activeTp}</strong> telah direalisasikan <strong>4 (empat) kali pertemuan latihan rutin mingguan</strong> secara terprogram dan mendalam untuk mencapai ketuntasan pembinaan karakter, kedisiplinan, serta kecakapan teknis peserta didik, dengan rincian materi:
                   </>
                 )}
               </p>
@@ -3987,10 +3998,10 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                     {(metadata.namaSekolah || 'SD NEGERI CONTOH').toUpperCase()}
                   </h4>
                   <p className="text-xs font-bold text-black uppercase">
-                    TAHUN ANGGARAN {metadata.tahunAnggaran || '2025'}
+                    TAHUN ANGGARAN {activeYear}
                   </p>
                   <p className="text-xs font-bold text-black uppercase mt-2">
-                    BULAN : {NAMA_BULAN[currentMonthIndex].toUpperCase()} {metadata.tahunAnggaran || '2025'}
+                    BULAN : {NAMA_BULAN[currentMonthIndex].toUpperCase()} {activeYear}
                   </p>
                 </div>
 
@@ -4069,7 +4080,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                   </div>
 
                   <div>
-                    <p>Lunas dibayar, 05/{String(currentMonthIndex + 1).padStart(2, '0')}/{metadata.tahunAnggaran || '2025'}</p>
+                    <p>Lunas dibayar, 05/{String(currentMonthIndex + 1).padStart(2, '0')}/{activeYear}</p>
                     <p className="font-bold">Bendahara</p>
                     <div className="h-16"></div>
                     <p className="font-bold underline">{activePejabat.bendahara || 'RUKMIATI, S.Pd.SD'}</p>
@@ -4096,8 +4107,8 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                   ) || (currentEskulTransactions.length > 1 ? currentEskulTransactions[pIdx] : currentPrimaryTx);
 
                   const specificBkuNo = pelatihTx?.no_bku && pelatihTx.no_bku !== '-' ? pelatihTx.no_bku : (currentPrimaryTx?.no_bku && currentPrimaryTx.no_bku !== '-' ? currentPrimaryTx.no_bku : 'BOSP');
-                  const kwitansiNomor = `${specificBkuNo}/KW-PELATIH-${pIdx + 1}/${String(currentMonthIndex + 1).padStart(2, '0')}/${metadata.tahunAnggaran || '2025'}`;
-                  const tglCetak = pelatihTx?.tanggal || currentPrimaryTx?.tanggal || `28/${String(currentMonthIndex + 1).padStart(2, '0')}/${metadata.tahunAnggaran || '2025'}`;
+                  const kwitansiNomor = `${specificBkuNo}/KW-PELATIH-${pIdx + 1}/${String(currentMonthIndex + 1).padStart(2, '0')}/${activeYear}`;
+                  const tglCetak = pelatihTx?.tanggal || currentPrimaryTx?.tanggal || `28/${String(currentMonthIndex + 1).padStart(2, '0')}/${activeYear}`;
                   const kwPejabat = resolvePejabatForMonth(metadata, tglCetak, currentMonthIndex + 1);
 
                   return (
@@ -4132,7 +4143,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                               NPSN: {metadata.npsn || '10203040'} &bull; Alamat: {metadata.desaKecamatan || 'Kecamatan'}, {metadata.kabupatenKota || 'Kabupaten Bogor'}
                             </p>
                             <p className="text-[9px] sm:text-[10px] text-black font-medium leading-tight">
-                              Sumber Dana: {metadata.sumberDana || 'BOSP Reguler'} &bull; Tahun Anggaran {metadata.tahunAnggaran || '2025'}
+                              Sumber Dana: {metadata.sumberDana || 'BOSP Reguler'} &bull; Tahun Anggaran {activeYear}
                             </p>
                           </div>
 
@@ -4165,7 +4176,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                         <div className="flex items-start">
                           <span className="w-36 sm:w-44 shrink-0 font-medium">Tahun Anggaran</span>
                           <span className="mr-2">:</span>
-                          <span className="font-bold text-black">{metadata.tahunAnggaran || '2025'}</span>
+                          <span className="font-bold text-black">{activeYear}</span>
                         </div>
 
                         <div className="flex items-start">
@@ -4208,7 +4219,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                           <span className="flex-1 leading-relaxed text-black font-medium">
                             Pembayaran Honorarium {pelatih.jabatan || 'Pelatih'} Ekstrakurikuler{' '}
                             <strong>{currentEskul.namaEskul}</strong> Bulan{' '}
-                            <strong>{NAMA_BULAN[currentMonthIndex]} {metadata.tahunAnggaran || '2025'}</strong>{' '}
+                            <strong>{NAMA_BULAN[currentMonthIndex]} {activeYear}</strong>{' '}
                             sebanyak <strong>{pelatih.hk}</strong> kali kegiatan/latihan @{' '}
                             {formatRupiah(pelatih.satuan)} (Bruto: {formatRupiah(bruto)}, PPh 21 {pelatih.pph21Persen}%: {formatRupiah(pph)}).
                           </span>
@@ -4327,7 +4338,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                 </div>
 
                 <div className="text-right text-xs font-bold mb-2 text-black">
-                  BULAN : {NAMA_BULAN[currentMonthIndex].toUpperCase()} {metadata.tahunAnggaran || '2025'}
+                  BULAN : {NAMA_BULAN[currentMonthIndex].toUpperCase()} {activeYear}
                 </div>
 
                 <table className="w-full border-collapse border border-black text-xs mb-8">
@@ -4396,7 +4407,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                 </div>
 
                 <div className="text-left text-xs font-bold mb-2 text-black">
-                  BULAN : {NAMA_BULAN[currentMonthIndex].toUpperCase()} {metadata.tahunAnggaran || '2025'}
+                  BULAN : {NAMA_BULAN[currentMonthIndex].toUpperCase()} {activeYear}
                 </div>
 
                 <table className="w-full border-collapse border border-black text-xs mb-8">
@@ -4464,7 +4475,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                     GUGUS DEPAN / PANGKALAN {(metadata.namaSekolah || 'SD NEGERI 01').toUpperCase()}
                   </h4>
                   <p className="text-xs font-bold text-black">
-                    BULAN : {NAMA_BULAN[currentMonthIndex].toUpperCase()} {metadata.tahunAnggaran || '2025'}
+                    BULAN : {NAMA_BULAN[currentMonthIndex].toUpperCase()} {activeYear}
                   </p>
                 </div>
 
@@ -4490,7 +4501,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                         <tr>
                           <td className="py-0.5 font-medium whitespace-nowrap">- Bulan</td>
                           <td className="py-0.5 text-center">:</td>
-                          <td className="py-0.5">{NAMA_BULAN[currentMonthIndex]}, {metadata.tahunAnggaran || '2025'}</td>
+                          <td className="py-0.5">{NAMA_BULAN[currentMonthIndex]}, {activeYear}</td>
                         </tr>
                         <tr>
                           <td className="py-0.5 font-medium whitespace-nowrap">- Tempat</td>
@@ -4547,7 +4558,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                         <div>
                           <p className="font-bold mb-0.5">B. Narasi Resume Realisasi Pelaksanaan Latihan:</p>
                           <p className="text-justify leading-relaxed">
-                            Berdasarkan Matriks Program Kerja Tahunan Gugus Depan, pada bulan {NAMA_BULAN[currentMonthIndex]} {metadata.tahunAnggaran || '2025/2026'} telah direalisasikan 4 (empat) kali pertemuan latihan rutin mingguan terpadu membina Perindukan Siaga (Kelas 1–3) dan Pasukan Penggalang (Kelas 4–6). Seluruh materi latihan terlaksana tertib sesuai jadwal dengan rata-rata kehadiran siswa {activeRecord.presensiSiswaList.length} orang dan 4 kali kehadiran pelatih/pembina terverifikasi.
+                            Berdasarkan Matriks Program Kerja Tahunan Gugus Depan, pada bulan {NAMA_BULAN[currentMonthIndex]} {activeTp} telah direalisasikan 4 (empat) kali pertemuan latihan rutin mingguan terpadu membina Perindukan Siaga (Kelas 1–3) dan Pasukan Penggalang (Kelas 4–6). Seluruh materi latihan terlaksana tertib sesuai jadwal dengan rata-rata kehadiran siswa {activeRecord.presensiSiswaList.length} orang dan 4 kali kehadiran pelatih/pembina terverifikasi.
                           </p>
                         </div>
                       </div>
@@ -4567,7 +4578,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                         <div>
                           <p className="font-bold mb-0.5">B. Narasi Resume Realisasi Pelaksanaan Latihan:</p>
                           <p className="text-justify leading-relaxed">
-                            Berdasarkan Matriks Program Kerja Tahunan, pada bulan {NAMA_BULAN[currentMonthIndex]} {metadata.tahunAnggaran || '2025/2026'} telah direalisasikan 4 (empat) kali pertemuan latihan rutin mingguan terfokus dan mendalam untuk mencapai target pembinaan karakter, kedisiplinan, serta keterampilan teknis peserta didik. Seluruh sesi latihan terlaksana tertib sesuai jadwal dengan rata-rata kehadiran siswa {activeRecord.presensiSiswaList.length} orang dan 4 kali kehadiran pelatih resmi.
+                            Berdasarkan Matriks Program Kerja Tahunan, pada bulan {NAMA_BULAN[currentMonthIndex]} {activeTp} telah direalisasikan 4 (empat) kali pertemuan latihan rutin mingguan terfokus dan mendalam untuk mencapai target pembinaan karakter, kedisiplinan, serta keterampilan teknis peserta didik. Seluruh sesi latihan terlaksana tertib sesuai jadwal dengan rata-rata kehadiran siswa {activeRecord.presensiSiswaList.length} orang dan 4 kali kehadiran pelatih resmi.
                           </p>
                         </div>
                       </div>
@@ -4708,7 +4719,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
                     EKSTRAKURIKULER {currentEskul.namaEskul.toUpperCase()}
                   </h4>
                   <p className="text-xs font-bold text-black uppercase">
-                    {(metadata.namaSekolah || 'SD NEGERI 01').toUpperCase()} &bull; TAHUN {metadata.tahunAnggaran || '2025'}
+                    {(metadata.namaSekolah || 'SD NEGERI 01').toUpperCase()} &bull; TAHUN {activeYear}
                   </p>
                 </div>
 
@@ -4750,7 +4761,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
 
                   <div>
                     <h4 className="font-bold text-xs uppercase mb-1">C. WAKTU DAN FREKUENSI</h4>
-                    <p>&bull; Tahun Pelaksanaan : Januari – Desember {metadata.tahunAnggaran || '2025'}</p>
+                    <p>&bull; Tahun Pelaksanaan : Januari – Desember {activeYear}</p>
                     <p>&bull; Frekuensi : 4 kali pertemuan setiap bulan</p>
                     <p>&bull; Pelaksanaan : 1 kali setiap minggu ({currentEskul.jadwalLatihan || 'Setiap Hari Jumat, 14.00 - 16.00 WIB'})</p>
                     <p>&bull; Tempat : {currentEskul.lokasi || 'Lapangan Utama Sekolah'}</p>
@@ -4799,7 +4810,7 @@ export const EskulLpjView: React.FC<EskulLpjViewProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <h4 className="text-xs font-bold text-slate-800">
-                  Sinkronisasi LPJ {currentEskul.namaEskul} ({NAMA_BULAN[currentMonthIndex]} {metadata.tahunAnggaran || '2025'})
+                  Sinkronisasi LPJ {currentEskul.namaEskul} ({NAMA_BULAN[currentMonthIndex]} {activeYear})
                 </h4>
                 <span
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${

@@ -24,6 +24,7 @@ import { SchoolMetadata, SchoolSummary } from '../types';
 import { SpjSubTab } from './spj/SpjManager';
 import { useSchool } from '../context/SchoolContext';
 import { SchoolSwitcher } from './school/SchoolSwitcher';
+import { FiscalYearSwitcher } from './school/FiscalYearSwitcher';
 
 export type ActiveTab = 'master' | 'dashboard' | 'processor' | 'kwitansi' | 'spj';
 
@@ -46,6 +47,8 @@ interface SidebarProps {
   isSuperAdmin?: boolean;
   onOpenUserManagement?: () => void;
   onRequestLogout: () => void;
+  onSelectFiscalYear?: (year: string) => void;
+  onOpenAddFiscalYear?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -66,9 +69,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   canCreateSchool = true,
   isSuperAdmin = false,
   onOpenUserManagement,
-  onRequestLogout
+  onRequestLogout,
+  onSelectFiscalYear,
+  onOpenAddFiscalYear
 }) => {
-  const { schoolId, role, readOnly } = useSchool();
+  const { schoolId, role, readOnly, fiscalYear, availableYears } = useSchool();
   const [isSpjDropdownOpen, setIsSpjDropdownOpen] = useState<boolean>(true);
 
   // Auto expand dropdown when SPJ is active
@@ -229,8 +234,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
 
-        {/* Mobile School Switcher (di bagian atas Sidebar versi mobile) */}
-        <div className="p-3 border-b border-slate-800 lg:hidden">
+        {/* Mobile School & Fiscal Year Switcher (di bagian atas Sidebar versi mobile) */}
+        <div className="p-3 border-b border-slate-800 lg:hidden space-y-2">
           <SchoolSwitcher
             schools={schools}
             activeSchoolId={schoolId}
@@ -256,6 +261,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
             canCreateSchool={canCreateSchool}
             variant="sidebar"
           />
+          {onSelectFiscalYear && onOpenAddFiscalYear && (
+            <FiscalYearSwitcher
+              activeYear={fiscalYear}
+              availableYears={availableYears}
+              onSelectYear={(yr) => {
+                onCloseMobile();
+                onSelectFiscalYear(yr);
+              }}
+              onOpenAddYear={() => {
+                onCloseMobile();
+                onOpenAddFiscalYear();
+              }}
+              readOnly={readOnly}
+              variant="sidebar"
+            />
+          )}
         </div>
 
         {/* Quick Action: Upload */}
@@ -448,7 +469,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span className="truncate">{metadata.namaSekolah}</span>
             </div>
             <p className="text-[11px] text-slate-400 font-mono">
-              NPSN: {metadata.npsn}
+              NPSN: {metadata.npsn} &bull; TA {fiscalYear}
             </p>
             <p className="text-[10px] text-slate-400 mt-1 truncate">
               Periode: {metadata.bulanTahun}

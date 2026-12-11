@@ -1,13 +1,162 @@
-export function sk(schoolId: string, name: string): string {
+import { SchoolMetadata, YearScopedMetadata } from '../types';
+
+export const DEFAULT_FISCAL_YEAR = '2026';
+
+export const YEAR_SCOPED_DATA_KEYS = [
+  '12months_archive_v3',
+  'active_month_index',
+  'bku_transactions',
+  'managed_barang_list',
+  'monthly_logistik_store',
+  'logistik_config',
+  'print_preview_settings',
+  'opname_print_settings_v1',
+  'perbaikan_store_v2',
+  'eskul_store',
+  'master_siswa_eskul_map',
+  'kombel_store_v2',
+  'kombel_group_prefs_v1',
+  'gdrive_file_id',
+  'gdrive_last_sync',
+  'year_metadata'
+] as const;
+
+export const SHARED_SCHOOL_METADATA_KEYS: ReadonlyArray<keyof SchoolMetadata> = [
+  'namaSekolah',
+  'npsn',
+  'desaKecamatan',
+  'kabupatenKota',
+  'provinsi',
+  'komiteSekolah',
+  'alamatLengkap',
+  'emailSekolah',
+  'teleponSekolah',
+  'bankNama',
+  'bankNoRek',
+  'bankAtasNama',
+  'logoUrl',
+  'logoKananUrl',
+  'logoSizePx'
+];
+
+export const YEAR_SCOPED_METADATA_KEYS: ReadonlyArray<keyof YearScopedMetadata> = [
+  'tahunAnggaran',
+  'bulanTahun',
+  'sumberDana',
+  'kepalaSekolah',
+  'nipKepalaSekolah',
+  'bendahara',
+  'nipBendahara',
+  'namaBendahara',
+  'kepalaSekolahList',
+  'bendaharaList'
+];
+
+export function extractYearString(raw: unknown, fallback: string = DEFAULT_FISCAL_YEAR): string {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const str = String(Math.floor(raw));
+    if (/^20\d{2}$/.test(str)) return str;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^20\d{2}$/.test(trimmed)) return trimmed;
+    const matches = trimmed.match(/\b(20\d{2})\b/g);
+    if (matches && matches.length > 0) {
+      return matches[matches.length - 1];
+    }
+  }
+  return fallback;
+}
+
+export function normalizeYearList(years: Array<string | number | null | undefined>, ensureYear?: string): string[] {
+  const set = new Set<string>();
+  for (const y of years) {
+    const clean = typeof y === 'number' ? String(Math.floor(y)) : String(y || '').trim();
+    if (/^20\d{2}$/.test(clean)) {
+      set.add(clean);
+    }
+  }
+  if (ensureYear && /^20\d{2}$/.test(ensureYear.trim())) {
+    set.add(ensureYear.trim());
+  }
+  if (set.size === 0) {
+    set.add('2025');
+    set.add(DEFAULT_FISCAL_YEAR);
+  }
+  // Ensure at least 2 years are available by default (current year + previous year)
+  if (set.size === 1) {
+    const only = Array.from(set)[0];
+    const prev = String(Number(only) - 1);
+    if (/^20\d{2}$/.test(prev)) {
+      set.add(prev);
+    } else {
+      set.add('2025');
+    }
+  }
+  return Array.from(set).sort((a, b) => Number(b) - Number(a));
+}
+
+export function extractSharedSchoolMetadata(meta: Partial<SchoolMetadata> | null | undefined): Partial<SchoolMetadata> {
+  if (!meta || typeof meta !== 'object') return {};
+  const shared: Partial<SchoolMetadata> = {};
+  for (const key of SHARED_SCHOOL_METADATA_KEYS) {
+    if (meta[key] !== undefined) {
+      (shared as Record<string, unknown>)[key] = meta[key];
+    }
+  }
+  return shared;
+}
+
+export function extractYearScopedMetadata(meta: Partial<SchoolMetadata> | null | undefined): YearScopedMetadata {
+  if (!meta || typeof meta !== 'object') return {};
+  const scoped: YearScopedMetadata = {};
+  for (const key of YEAR_SCOPED_METADATA_KEYS) {
+    if (meta[key] !== undefined) {
+      (scoped as Record<string, unknown>)[key] = meta[key];
+    }
+  }
+  return scoped;
+}
+
+export function mergeSchoolAndYearMetadata(
+  baseDefaults: SchoolMetadata,
+  sharedMeta: Partial<SchoolMetadata> | null | undefined,
+  yearMeta: Partial<YearScopedMetadata> | null | undefined,
+  fiscalYear: string
+): SchoolMetadata {
+  const safeYear = extractYearString(fiscalYear, DEFAULT_FISCAL_YEAR);
+  const sharedClean = extractSharedSchoolMetadata(sharedMeta);
+  const yearClean = extractYearScopedMetadata(yearMeta as Partial<SchoolMetadata>);
+
+  // Replace year in bulanTahun if needed so month name stays intact but year matches fiscalYear
+  const rawBulanTahun = yearClean.bulanTahun || baseDefaults.bulanTahun || `Februari ${safeYear}`;
+  const monthWordMatch = rawBulanTahun.trim().match(/^([A-Za-z]+)/);
+  const normalizedBulanTahun = monthWordMatch
+    ? `${monthWordMatch[1]} ${safeYear}`
+    : `Februari ${safeYear}`;
+
+  return {
+    ...baseDefaults,
+    ...sharedClean,
+    ...yearClean,
+    tahunAnggaran: safeYear,
+    bulanTahun: normalizedBulanTahun
+  };
+}
+
+export function sk(schoolId: string, name: string, fiscalYear?: string): string {
+  if (fiscalYear && /^20\d{2}$/.test(fiscalYear.trim())) {
+    return `bosp:${schoolId}:y${fiscalYear.trim()}:${name}`;
+  }
   return `bosp:${schoolId}:${name}`;
 }
 
-export function readLS<T>(schoolId: string, name: string, fallback: T): T {
+export function readLS<T>(schoolId: string, name: string, fallback: T, fiscalYear?: string): T {
   if (!schoolId || typeof window === 'undefined') {
     return fallback;
   }
   try {
-    const raw = localStorage.getItem(sk(schoolId, name));
+    const raw = localStorage.getItem(sk(schoolId, name, fiscalYear));
     if (raw === null) {
       return fallback;
     }
@@ -18,39 +167,154 @@ export function readLS<T>(schoolId: string, name: string, fallback: T): T {
   }
 }
 
-export function writeLS<T>(schoolId: string, name: string, value: T): void {
+export function writeLS<T>(schoolId: string, name: string, value: T, fiscalYear?: string): void {
   if (!schoolId || typeof window === 'undefined') {
     return;
   }
   try {
-    localStorage.setItem(sk(schoolId, name), JSON.stringify(value));
+    localStorage.setItem(sk(schoolId, name, fiscalYear), JSON.stringify(value));
   } catch (e) {
-    console.warn(`Gagal menulis localStorage untuk kunci ${sk(schoolId, name)}:`, e);
+    console.warn(`Gagal menulis localStorage untuk kunci ${sk(schoolId, name, fiscalYear)}:`, e);
   }
 }
 
-export function removeLS(schoolId: string, name: string): void {
+export function removeLS(schoolId: string, name: string, fiscalYear?: string): void {
   if (!schoolId || typeof window === 'undefined') {
     return;
   }
   try {
-    localStorage.removeItem(sk(schoolId, name));
+    localStorage.removeItem(sk(schoolId, name, fiscalYear));
   } catch {
     // ignore
   }
 }
 
-export function hasSchoolLocalCache(schoolId: string): boolean {
+export function getActiveFiscalYearLS(schoolId: string, fallback: string = DEFAULT_FISCAL_YEAR): string {
+  const raw = readLS<string>(schoolId, 'active_year', fallback);
+  return extractYearString(raw, fallback);
+}
+
+export function setActiveFiscalYearLS(schoolId: string, year: string): void {
+  const clean = extractYearString(year, DEFAULT_FISCAL_YEAR);
+  writeLS(schoolId, 'active_year', clean);
+}
+
+export function getSchoolAvailableYearsLS(schoolId: string, ensureYear?: string): string[] {
+  const stored = readLS<string[]>(schoolId, 'available_years', []);
+  return normalizeYearList(Array.isArray(stored) ? stored : [], ensureYear);
+}
+
+export function setSchoolAvailableYearsLS(schoolId: string, years: string[]): void {
+  writeLS(schoolId, 'available_years', normalizeYearList(years));
+}
+
+export function hasSchoolLocalCache(schoolId: string, fiscalYear?: string): boolean {
   if (!schoolId || typeof window === 'undefined') {
     return false;
   }
   try {
+    if (fiscalYear && /^20\d{2}$/.test(fiscalYear.trim())) {
+      return (
+        localStorage.getItem(sk(schoolId, '12months_archive_v3', fiscalYear)) !== null ||
+        localStorage.getItem(sk(schoolId, 'year_metadata', fiscalYear)) !== null ||
+        localStorage.getItem(sk(schoolId, 'bku_transactions', fiscalYear)) !== null
+      );
+    }
     return (
       localStorage.getItem(sk(schoolId, '12months_archive_v3')) !== null ||
-      localStorage.getItem(sk(schoolId, 'master_teachers')) !== null
+      localStorage.getItem(sk(schoolId, 'master_teachers')) !== null ||
+      localStorage.getItem(sk(schoolId, 'year_migrated_v1')) !== null
     );
   } catch {
     return false;
+  }
+}
+
+/**
+ * Memigrasikan cache lokal lama per-sekolah (`bosp:${schoolId}:${key}`)
+ * ke format tahun anggaran (`bosp:${schoolId}:y${detectedYear}:${key}`) secara idempoten.
+ * Mengembalikan tahun anggaran hasil migrasi agar data eksisting tidak pernah hilang.
+ */
+export function migrateSchoolLocalStorageToYear(schoolId: string, preferredYear?: string): string {
+  if (!schoolId || typeof window === 'undefined') {
+    return extractYearString(preferredYear, DEFAULT_FISCAL_YEAR);
+  }
+  try {
+    const alreadyMigrated = readLS<string | null>(schoolId, 'year_migrated_v1', null);
+    if (alreadyMigrated && /^20\d{2}$/.test(alreadyMigrated)) {
+      return alreadyMigrated;
+    }
+
+    // Deteksi tahun lama dari metadata atau archive bulan
+    let detectedYear = preferredYear ? extractYearString(preferredYear, '') : '';
+    if (!detectedYear) {
+      const legacyMeta = readLS<Partial<SchoolMetadata> | null>(schoolId, 'school_metadata', null);
+      if (legacyMeta?.tahunAnggaran) {
+        detectedYear = extractYearString(legacyMeta.tahunAnggaran, '');
+      }
+      if (!detectedYear && legacyMeta?.bulanTahun) {
+        detectedYear = extractYearString(legacyMeta.bulanTahun, '');
+      }
+    }
+    if (!detectedYear) {
+      const legacyStore = readLS<Record<number, { tahun?: string; bulanTahun?: string } | null> | null>(
+        schoolId,
+        '12months_archive_v3',
+        null
+      );
+      if (legacyStore && typeof legacyStore === 'object') {
+        for (const arc of Object.values(legacyStore)) {
+          if (arc && (arc.tahun || arc.bulanTahun)) {
+            detectedYear = extractYearString(arc.tahun || arc.bulanTahun, '');
+            if (detectedYear) break;
+          }
+        }
+      }
+    }
+    const targetYear = extractYearString(detectedYear, DEFAULT_FISCAL_YEAR);
+
+    // Pindahkan kunci year-scoped lama ke namespace `y${targetYear}`
+    for (const keyName of YEAR_SCOPED_DATA_KEYS) {
+      if (keyName === 'year_metadata') continue;
+      const oldFullKey = sk(schoolId, keyName);
+      const newFullKey = sk(schoolId, keyName, targetYear);
+      const oldRaw = localStorage.getItem(oldFullKey);
+      if (oldRaw !== null) {
+        if (localStorage.getItem(newFullKey) === null) {
+          localStorage.setItem(newFullKey, oldRaw);
+        }
+        localStorage.removeItem(oldFullKey);
+      }
+    }
+
+    // Ekstrak metadata khusus tahun dari `school_metadata` bila belum ada `year_metadata`
+    const legacyMeta = readLS<Partial<SchoolMetadata> | null>(schoolId, 'school_metadata', null);
+    if (legacyMeta && typeof legacyMeta === 'object') {
+      const existingYearMeta = readLS<YearScopedMetadata | null>(schoolId, 'year_metadata', null, targetYear);
+      if (!existingYearMeta) {
+        const yearScoped = extractYearScopedMetadata(legacyMeta);
+        if (Object.keys(yearScoped).length > 0) {
+          writeLS(schoolId, 'year_metadata', yearScoped, targetYear);
+        }
+      }
+      // Bersihkan `school_metadata` agar hanya menyisakan atribut sekolah lintas-tahun
+      const sharedOnly = extractSharedSchoolMetadata(legacyMeta);
+      writeLS(schoolId, 'school_metadata', sharedOnly);
+    }
+
+    writeLS(schoolId, 'year_migrated_v1', targetYear);
+    if (localStorage.getItem(sk(schoolId, 'active_year')) === null) {
+      setActiveFiscalYearLS(schoolId, targetYear);
+    }
+    const existingAvail = readLS<string[] | null>(schoolId, 'available_years', null);
+    if (!existingAvail || existingAvail.length === 0) {
+      setSchoolAvailableYearsLS(schoolId, normalizeYearList([targetYear]));
+    }
+
+    return targetYear;
+  } catch (err) {
+    console.warn('Gagal memigrasikan localStorage sekolah ke format multi-tahun:', err);
+    return extractYearString(preferredYear, DEFAULT_FISCAL_YEAR);
   }
 }
 
@@ -215,6 +479,12 @@ export function migrateLegacyLocalStorage(
       if (copyLegacyKeyToSchool(schoolId, entry.oldKey, entry.newName, entry.backupKey)) {
         copiedCount++;
       }
+    }
+
+    // Pindahkan juga ke namespace tahun anggaran bila ada hasil migrasi
+    if (copiedCount > 0) {
+      removeLS(schoolId, 'year_migrated_v1');
+      migrateSchoolLocalStorageToYear(schoolId);
     }
 
     return {

@@ -3,6 +3,7 @@ import { TransaksiBKU, SchoolMetadata } from '../types';
 import { formatRupiah } from './SummaryCards';
 import { terbilang } from '../utils/terbilang';
 import { resolvePejabatForMonth } from '../utils/pejabatHelper';
+import { useSchool } from '../context/SchoolContext';
 import { Building2 } from 'lucide-react';
 
 export type PaperSize = 'A4' | 'F4';
@@ -27,6 +28,8 @@ export const SingleKwitansi: React.FC<SingleKwitansiProps> = ({
   density = 'auto',
   activeMonthIndex
 }) => {
+  const { fiscalYear } = useSchool();
+  const activeYear = (metadata.tahunAnggaran || '').match(/(20\d{2})/)?.[1] || fiscalYear || '2026';
   const nominal = transaction.total_pengeluaran_bku > 0
     ? transaction.total_pengeluaran_bku
     : transaction.total_pemasukan_bku;
@@ -96,7 +99,7 @@ export const SingleKwitansi: React.FC<SingleKwitansiProps> = ({
               NPSN: {metadata.npsn} &bull; Alamat: {metadata.desaKecamatan}, {metadata.kabupatenKota}
             </p>
             <p className="text-[9px] sm:text-[10px] font-sans text-slate-500 font-medium leading-tight">
-              Sumber Dana: {metadata.sumberDana} &bull; Tahun Anggaran {metadata.bulanTahun.split(' ')[1] || '2026'}
+              Sumber Dana: {metadata.sumberDana} &bull; Tahun Anggaran {metadata.bulanTahun.split(' ')[1] || activeYear}
             </p>
           </div>
 
@@ -223,7 +226,7 @@ export const SingleKwitansi: React.FC<SingleKwitansiProps> = ({
 
       {/* Tanggal & Tempat Cetak */}
       <div className="mt-2.5 text-right font-sans text-[11px] text-slate-700 font-medium">
-        {customKota}, {customTanggalCetak || transaction.tanggal || '06 Februari 2026'}
+        {customKota}, {customTanggalCetak || transaction.tanggal || `06 Februari ${activeYear}`}
       </div>
 
       {/* 2 Signature Blocks (Tanda Tangan Pejabat: Kepala Sekolah & Bendahara) */}

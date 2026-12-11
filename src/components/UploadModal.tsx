@@ -8,6 +8,7 @@ import { parseBKUExcelWorkbook, parseRKASExcelWorkbook } from '../utils/excelBku
 import { parseBKUPDFPrecision, parseRKASPDFPrecision } from '../utils/pdfPrecisionParser';
 import { mergeBKUWithRKAS, parseRKASText } from '../utils/documentParser';
 import { rkasFebruaryCatalog } from '../utils/rkasCatalog';
+import { useSchool } from '../context/SchoolContext';
 
 interface UploadModalProps {
   isOpen: boolean;
@@ -29,6 +30,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   monthlyStore,
   activeMonthIndex
 }) => {
+  const { fiscalYear } = useSchool();
   const [activeTab, setActiveTab] = useState<'upload' | 'paste'>('upload');
   
   // File states
@@ -238,7 +240,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
 
         if (customRkasCatalog.length > 0) {
           const generatedTransactions: TransaksiBKU[] = customRkasCatalog.map((item, idx) => ({
-            tanggal: `15-${String(activeMonthIndex).padStart(2, '0')}-2026`,
+            tanggal: `15-${String(activeMonthIndex || 2).padStart(2, '0')}-${fiscalYear}`,
             no_bku: `RKAS-${String(idx + 1).padStart(3, '0')}`,
             tipe_transaksi: 'Pengeluaran',
             total_pemasukan_bku: 0,
@@ -274,7 +276,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         const parsed = parseRKASText(rkasText.trim());
         if (parsed.length > 0) {
           const generatedTransactions: TransaksiBKU[] = parsed.map((item, idx) => ({
-            tanggal: `15-${String(activeMonthIndex).padStart(2, '0')}-2026`,
+            tanggal: `15-${String(activeMonthIndex || 2).padStart(2, '0')}-${fiscalYear}`,
             no_bku: `RKAS-${String(idx + 1).padStart(3, '0')}`,
             tipe_transaksi: 'Pengeluaran',
             total_pemasukan_bku: 0,

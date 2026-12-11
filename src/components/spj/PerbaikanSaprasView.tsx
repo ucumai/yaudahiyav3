@@ -111,7 +111,13 @@ function dateToSpelledOut(dateStr: string): { hari: string; tanggalEjaan: string
   ];
 
   const tanggalEjaan = angkaWords[tgl] || String(tgl);
-  const tahunEjaan = thn === 2025 ? 'Dua Ribu Dua Puluh Lima' : thn === 2026 ? 'Dua Ribu Dua Puluh Enam' : String(thn);
+  const satuanWords = ['', 'Satu', 'Dua', 'Tiga', 'Empat', 'Lima', 'Enam', 'Tujuh', 'Delapan', 'Sembilan'];
+  const tahunEjaan =
+    thn >= 2020 && thn <= 2029
+      ? `Dua Ribu Dua Puluh${thn === 2020 ? '' : ' ' + satuanWords[thn - 2020]}`
+      : thn === 2030
+      ? 'Dua Ribu Tiga Puluh'
+      : String(thn);
 
   return { hari, tanggalEjaan, bulan: bln, tahunEjaan };
 }
@@ -321,12 +327,15 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
     return [];
   }, [currentMonthArchive, selectedMonthIndex, activeMonthIndex, data]);
 
+  // Firestore School ID, Role & Fiscal Year Context
+  const { schoolId, readOnly, fiscalYear } = useSchool();
+
   // Extract Year & Month
   const currentYear = useMemo(() => {
     if (currentMonthArchive?.tahun) return currentMonthArchive.tahun;
     const yearMatch = metadata.bulanTahun ? metadata.bulanTahun.match(/\b(20\d{2})\b/) : null;
-    return yearMatch ? yearMatch[1] : '2026';
-  }, [currentMonthArchive, metadata.bulanTahun]);
+    return yearMatch ? yearMatch[1] : fiscalYear;
+  }, [currentMonthArchive, metadata.bulanTahun, fiscalYear]);
 
   const currentMonthName = useMemo(() => {
     return BULAN_NAMES[selectedMonthIndex - 1] || 'Februari';
@@ -335,12 +344,9 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
   // Ref for Document Scroll Container (Scrollable PDF view)
   const docScrollContainerRef = useRef<HTMLDivElement>(null);
 
-  // Firestore School ID & Role Context
-  const { schoolId, readOnly } = useSchool();
-
-  // Perbaikan Store (Monthly state map persisted in Firebase Firestore)
+  // Perbaikan Store (Monthly state map persisted in Firebase Firestore per fiscalYear)
   const [perbaikanStore, setPerbaikanStore] = useState<Record<number, MonthPerbaikanData>>(() => {
-    const saved = readLS<Record<number, MonthPerbaikanData>>(schoolId, 'perbaikan_store_v2', {});
+    const saved = readLS<Record<number, MonthPerbaikanData>>(schoolId, 'perbaikan_store_v2', {}, fiscalYear);
     return saved && typeof saved === 'object' ? saved : {};
   });
 
@@ -552,10 +558,10 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
     const initFirebaseData = async () => {
       setCloudSyncStatus('syncing');
       try {
-        const remoteData = await fetchPerbaikanFromFirestore(schoolId);
+        const remoteData = await fetchPerbaikanFromFirestore(schoolId, fiscalYear);
         if (remoteData && Object.keys(remoteData).length > 0 && isMounted) {
           setPerbaikanStore(remoteData);
-          writeLS(schoolId, 'perbaikan_store_v2', remoteData);
+          writeLS(schoolId, 'perbaikan_store_v2', remoteData, fiscalYear);
           setCloudSyncStatus('synced');
 
           // If current month was already submitted in Firebase, load it immediately
@@ -594,16 +600,16 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
 
         // Pertahankan bulan lokal yang sedang menunggu debounce write agar ketikan lokal tidak hilang
         for (let m = 1; m <= 12; m++) {
-          if (hasPendingSaveChannel(schoolId, `perbaikan_m${m}`) && prevStore[m]) {
+          if (hasPendingSaveChannel(schoolId, `perbaikan_m${m}`, fiscalYear) && prevStore[m]) {
             nextStore[m] = prevStore[m];
           }
         }
 
         perbaikanStoreRef.current = nextStore;
         setPerbaikanStore(nextStore);
-        writeLS(schoolId, 'perbaikan_store_v2', nextStore);
+        writeLS(schoolId, 'perbaikan_store_v2', nextStore, fiscalYear);
 
-        if (!hasPendingSaveChannel(schoolId, `perbaikan_m${activeMonth}`)) {
+        if (!hasPendingSaveChannel(schoolId, `perbaikan_m${activeMonth}`, fiscalYear)) {
           const prevActive = prevStore[activeMonth];
           const nextActive = nextStore[activeMonth];
           if (computeSyncHash(prevActive || null) !== computeSyncHash(nextActive || null)) {
@@ -626,14 +632,15 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
       },
       (status) => {
         if (isMounted) setCloudSyncStatus(status);
-      }
+      },
+      fiscalYear
     );
 
     return () => {
       isMounted = false;
       unsubscribe();
     };
-  }, [schoolId]);
+  }, [schoolId, fiscalYear]);
 
   // Handler to extract items from current selected month BKU
   const handleExtractFromMonth = (filterPerbaikanOnly: boolean = false) => {
@@ -762,10 +769,10 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
     };
 
     setPerbaikanStore(newStore);
-    writeLS(schoolId, 'perbaikan_store_v2', newStore);
+    writeLS(schoolId, 'perbaikan_store_v2', newStore, fiscalYear);
 
     try {
-      await savePerbaikanMonthToFirestore(schoolId, selectedMonthIndex, mData, setCloudSyncStatus);
+      await savePerbaikanMonthToFirestore(schoolId, selectedMonthIndex, mData, setCloudSyncStatus, fiscalYear);
       setAiSuccessMessage(
         `LPJ Perbaikan (${latestKegiatanList.length} kegiatan) Bulan ${currentMonthName} ${currentYear} berhasil disubmit dan tersimpan permanen di Cloud Firebase!`
       );
@@ -790,8 +797,8 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
     const newStore = { ...perbaikanStore };
     delete newStore[selectedMonthIndex];
     setPerbaikanStore(newStore);
-    writeLS(schoolId, 'perbaikan_store_v2', newStore);
-    await savePerbaikanMonthToFirestore(schoolId, selectedMonthIndex, null, setCloudSyncStatus);
+    writeLS(schoolId, 'perbaikan_store_v2', newStore, fiscalYear);
+    await savePerbaikanMonthToFirestore(schoolId, selectedMonthIndex, null, setCloudSyncStatus, fiscalYear);
     setAiSuccessMessage(`Bulan ${currentMonthName} kembali ke status draf.`);
     setTimeout(() => setAiSuccessMessage(null), 3500);
   };
@@ -825,8 +832,8 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
         [selectedMonthIndex]: updatedMonthData
       };
       setPerbaikanStore(newStore);
-      writeLS(schoolId, 'perbaikan_store_v2', newStore);
-      debounceSavePerbaikanMonthToFirestore(schoolId, selectedMonthIndex, updatedMonthData, setCloudSyncStatus);
+      writeLS(schoolId, 'perbaikan_store_v2', newStore, fiscalYear);
+      debounceSavePerbaikanMonthToFirestore(schoolId, selectedMonthIndex, updatedMonthData, setCloudSyncStatus, fiscalYear);
     }
   }, [config, rabItems]);
 

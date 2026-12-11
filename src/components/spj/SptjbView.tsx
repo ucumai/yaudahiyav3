@@ -3,6 +3,7 @@ import { TransaksiBKU, SchoolMetadata } from '../../types';
 import { KopSuratResmi } from '../common/KopSuratResmi';
 import { formatRupiah } from '../SummaryCards';
 import { resolvePejabatForMonth } from '../../utils/pejabatHelper';
+import { useSchool } from '../../context/SchoolContext';
 import {
   FileText,
   Printer,
@@ -22,10 +23,12 @@ interface SptjbViewProps {
 }
 
 export const SptjbView: React.FC<SptjbViewProps> = ({ data, metadata, activeMonthIndex }) => {
-  const [nomorSptjb, setNomorSptjb] = useState('421.2/028/SPTJB-BOSP/II/2026');
-  const [tanggalSptjb, setTanggalSptjb] = useState('28 Februari 2026');
+  const { fiscalYear } = useSchool();
+  const activeYear = (metadata.tahunAnggaran || '').match(/(20\d{2})/)?.[1] || fiscalYear || '2026';
+  const [nomorSptjb, setNomorSptjb] = useState(`421.2/028/SPTJB-BOSP/II/${activeYear}`);
+  const [tanggalSptjb, setTanggalSptjb] = useState(metadata.bulanTahun ? `28 ${metadata.bulanTahun}` : `28 Februari ${activeYear}`);
   const [tahapBosp, setTahapBosp] = useState('Tahap I (Januari - Juni)');
-  const [tahunAnggaran, setTahunAnggaran] = useState('2026');
+  const [tahunAnggaran, setTahunAnggaran] = useState(activeYear);
 
   const pejabat = useMemo(
     () => resolvePejabatForMonth(metadata, tanggalSptjb, activeMonthIndex),
@@ -97,7 +100,7 @@ NIP. ${pejabat.nipKepalaSekolah}
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `SPTJB_BOSP_${metadata.namaSekolah.replace(/[^a-zA-Z0-9]/g, '_')}_2026.txt`;
+    a.download = `SPTJB_BOSP_${metadata.namaSekolah.replace(/[^a-zA-Z0-9]/g, '_')}_${tahunAnggaran || activeYear}.txt`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

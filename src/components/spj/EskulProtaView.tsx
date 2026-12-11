@@ -12,6 +12,7 @@ import { getCoachesFromEskul } from '../master/EskulMasterTab';
 import { OfficialSignatures } from '../common/OfficialDocLayout';
 import { generateWeeklyMateriForAnyEskul } from '../../utils/pramukaProtaIntegration';
 import { resolvePejabatForMonth } from '../../utils/pejabatHelper';
+import { useSchool } from '../../context/SchoolContext';
 import {
   Printer,
   Sparkles,
@@ -51,10 +52,11 @@ const NAMA_BULAN = [
 export const generateDefaultProtaConfig = (
   eskul: MasterEskul,
   metadata: SchoolMetadata,
-  golonganPramuka: 'Penggalang' | 'Siaga' = 'Penggalang'
+  golonganPramuka: 'Penggalang' | 'Siaga' = 'Penggalang',
+  fallbackYear: string = '2026'
 ): EskulProtaConfig => {
   const isPramuka = (eskul.namaEskul || '').toLowerCase().includes('pramuka');
-  const year = metadata.tahunAnggaran || '2025';
+  const year = (metadata.tahunAnggaran || '').match(/(20\d{2})/)?.[1] || fallbackYear || '2026';
   const sekolah = metadata.namaSekolah || 'SD NEGERI CONTOH';
   const kota = metadata.desaKecamatan || metadata.kabupatenKota || 'Bogor';
   const honorSatuan = Number(eskul.honorPerKegiatan) || 75000;
@@ -481,13 +483,16 @@ export const EskulProtaView: React.FC<EskulProtaViewProps> = ({
   golonganPramuka,
   onChangeGolonganPramuka
 }) => {
+  const { fiscalYear } = useSchool();
+  const activeYear = (metadata.tahunAnggaran || '').match(/(20\d{2})/)?.[1] || fiscalYear || '2026';
+
   const isPramuka = useMemo(() => {
     return (eskul?.namaEskul || '').toLowerCase().includes('pramuka');
   }, [eskul]);
 
   // Active Prota State
   const [protaData, setProtaData] = useState<EskulProtaConfig>(() => {
-    return generateDefaultProtaConfig(eskul, metadata, golonganPramuka);
+    return generateDefaultProtaConfig(eskul, metadata, golonganPramuka, activeYear);
   });
 
   const [isEditing, setIsEditing] = useState<boolean>(false);
@@ -495,15 +500,15 @@ export const EskulProtaView: React.FC<EskulProtaViewProps> = ({
 
   // Sync when eskul or golongan changes
   React.useEffect(() => {
-    setProtaData(generateDefaultProtaConfig(eskul, metadata, golonganPramuka));
-  }, [eskul, golonganPramuka, metadata]);
+    setProtaData(generateDefaultProtaConfig(eskul, metadata, golonganPramuka, activeYear));
+  }, [eskul, golonganPramuka, metadata, activeYear]);
 
   const handlePrint = () => {
     window.print();
   };
 
   const handleRegenerateAi = () => {
-    const refreshed = generateDefaultProtaConfig(eskul, metadata, golonganPramuka);
+    const refreshed = generateDefaultProtaConfig(eskul, metadata, golonganPramuka, activeYear);
     setProtaData(refreshed);
     setSuccessToast(`✨ Dokumen Program Tahunan (PROTA) berhasil diselaraskan otomatis dengan AI!`);
     setTimeout(() => setSuccessToast(null), 3500);
@@ -756,7 +761,7 @@ export const EskulProtaView: React.FC<EskulProtaViewProps> = ({
               </p>
             )}
             <p className="text-sm font-bold text-slate-700 uppercase tracking-widest pt-2">
-              TAHUN PELAJARAN / ANGGARAN {metadata.tahunAnggaran || '2025'}
+              TAHUN PELAJARAN / ANGGARAN {activeYear}
             </p>
           </div>
 
@@ -783,13 +788,13 @@ export const EskulProtaView: React.FC<EskulProtaViewProps> = ({
               EKSTRAKURIKULER {eskul.namaEskul.toUpperCase()} {isPramuka ? `(GOLONGAN ${golonganPramuka.toUpperCase()})` : ''}
             </p>
             <p className="text-xs text-slate-600 uppercase">
-              {(metadata.namaSekolah || 'SD NEGERI CONTOH').toUpperCase()} &bull; TAHUN {metadata.tahunAnggaran || '2025'}
+              {(metadata.namaSekolah || 'SD NEGERI CONTOH').toUpperCase()} &bull; TAHUN {activeYear}
             </p>
           </div>
 
           <div className="space-y-4 text-justify font-sans text-xs leading-relaxed pt-2">
             <p>
-              Program Kerja dan Silabus Tahunan Kegiatan Ekstrakurikuler <strong>{eskul.namaEskul} {isPramuka ? `(Golongan ${golonganPramuka})` : ''}</strong> pangkalan <strong>{metadata.namaSekolah || 'SD Negeri Contoh'}</strong> Tahun Pelajaran / Anggaran <strong>{metadata.tahunAnggaran || '2025'}</strong> telah diteliti, diperiksa, dan disetujui untuk diberlakukan sebagai pedoman resmi pelaksanaan kegiatan pembinaan siswa, rencana latihan 48 pertemuan mingguan, serta pertanggungjawaban dana BOSP reguler.
+              Program Kerja dan Silabus Tahunan Kegiatan Ekstrakurikuler <strong>{eskul.namaEskul} {isPramuka ? `(Golongan ${golonganPramuka})` : ''}</strong> pangkalan <strong>{metadata.namaSekolah || 'SD Negeri Contoh'}</strong> Tahun Pelajaran / Anggaran <strong>{activeYear}</strong> telah diteliti, diperiksa, dan disetujui untuk diberlakukan sebagai pedoman resmi pelaksanaan kegiatan pembinaan siswa, rencana latihan 48 pertemuan mingguan, serta pertanggungjawaban dana BOSP reguler.
             </p>
 
             <table className="w-full text-xs font-sans mt-4">
@@ -871,7 +876,7 @@ export const EskulProtaView: React.FC<EskulProtaViewProps> = ({
 
           <div className="space-y-3 text-justify font-serif leading-relaxed text-xs sm:text-[13px]">
             <p>
-              Puji dan syukur senantiasa kita panjatkan ke hadirat Allah SWT, Tuhan Yang Maha Esa, karena atas limpahan rahmat, taufik, dan hidayah-Nya, Dokumen <strong>Program Kerja dan Silabus Tahunan (PROTA) Ekstrakurikuler {eskul.namaEskul} {isPramuka ? `Golongan ${golonganPramuka}` : ''}</strong> {metadata.namaSekolah || 'SD Negeri Contoh'} Tahun Anggaran {metadata.tahunAnggaran || '2025'} ini dapat diselesaikan dengan baik.
+              Puji dan syukur senantiasa kita panjatkan ke hadirat Allah SWT, Tuhan Yang Maha Esa, karena atas limpahan rahmat, taufik, dan hidayah-Nya, Dokumen <strong>Program Kerja dan Silabus Tahunan (PROTA) Ekstrakurikuler {eskul.namaEskul} {isPramuka ? `Golongan ${golonganPramuka}` : ''}</strong> {metadata.namaSekolah || 'SD Negeri Contoh'} Tahun Anggaran {activeYear} ini dapat diselesaikan dengan baik.
             </p>
             <p>
               Penyusunan Program Tahunan ini dimaksudkan sebagai pedoman operasional dan arah kebijakan bagi para pembina, pelatih, serta pihak sekolah dalam merencanakan, melaksanakan, dan mengevaluasi kegiatan latihan ekstrakurikuler selama satu tahun ajaran. Melalui pembinaan yang teratur, berjenjang, dan berkelanjutan, diharapkan bakat, minat, kedisiplinan, serta karakter Profil Pelajar Pancasila peserta didik dapat berkembang secara optimal.
@@ -1021,7 +1026,7 @@ export const EskulProtaView: React.FC<EskulProtaViewProps> = ({
               BAB III &bull; MATRIKS SILABUS &amp; PROGRAM KERJA TAHUNAN (12 BULAN)
             </h3>
             <p className="text-xs text-slate-700 font-semibold uppercase">
-              Rincian Silabus Latihan Mingguan (Minggu I s.d. IV) Tahun Anggaran {metadata.tahunAnggaran || '2025'}
+              Rincian Silabus Latihan Mingguan (Minggu I s.d. IV) Tahun Anggaran {activeYear}
             </p>
           </div>
 
@@ -1103,7 +1108,7 @@ export const EskulProtaView: React.FC<EskulProtaViewProps> = ({
               BAB IV &bull; RENCANA ANGGARAN BIAYA (RAB) ESTIMASI PEMBIAYAAN TAHUNAN
             </h3>
             <p className="text-xs text-slate-700 font-semibold uppercase">
-              Sumber Dana Bantuan Operasional Satuan Pendidikan (BOSP) Reguler Tahun {metadata.tahunAnggaran || '2025'}
+              Sumber Dana Bantuan Operasional Satuan Pendidikan (BOSP) Reguler Tahun {activeYear}
             </p>
           </div>
 

@@ -15,6 +15,7 @@ import { initialSchoolMaster } from './data/masterData';
 import {
   TransaksiBKU,
   SchoolMetadata,
+  YearScopedMetadata,
   MasterGuru,
   MasterSiswa,
   MasterEskul,
@@ -33,7 +34,25 @@ import { AlertCircle, CheckCircle2, Loader2, LogOut, RefreshCw, ShieldAlert } fr
 import { testFirestoreConnection, initAuth, connectGoogleDrive, logoutGoogle } from './lib/firebase';
 import { User } from 'firebase/auth';
 import { SchoolContext } from './context/SchoolContext';
-import { readLS, writeLS, removeLS, hasSchoolLocalCache, clearAllBospStorage } from './lib/schoolStorage';
+import { AddFiscalYearModal } from './components/school/FiscalYearSwitcher';
+import {
+  DEFAULT_FISCAL_YEAR,
+  extractSharedSchoolMetadata,
+  extractYearScopedMetadata,
+  extractYearString,
+  getActiveFiscalYearLS,
+  getSchoolAvailableYearsLS,
+  mergeSchoolAndYearMetadata,
+  migrateSchoolLocalStorageToYear,
+  normalizeYearList,
+  readLS,
+  writeLS,
+  removeLS,
+  hasSchoolLocalCache,
+  clearAllBospStorage,
+  setActiveFiscalYearLS,
+  setSchoolAvailableYearsLS
+} from './lib/schoolStorage';
 import {
   removeSchoolFromMyList,
   renameSchoolInRegistry,
@@ -42,6 +61,7 @@ import {
 } from './lib/schoolRegistry';
 import {
   findSchoolDatabaseFile,
+  getDriveDatabaseFilename,
   loadSchoolDataFromDrive,
   saveSchoolDataToDrive,
   triggerDebouncedDriveSave,
@@ -54,19 +74,26 @@ import {
 } from './lib/googleDriveSync';
 import {
   CloudSyncStatus,
+  FiscalYearCloudData,
   SchoolCloudData,
   computeSyncHash,
+  createFiscalYearInCloud,
   debounceSaveToFirestore,
   debounceSaveSchoolField,
-  debounceSaveChangedMonthsToFirestore,
+  debounceSaveChangedMonthsToYearFirestore,
   debounceSaveTeachersToFirestore,
-  fetchSchoolDataFromCloud,
+  debounceSaveYearActiveMonthIndex,
+  debounceSaveYearMetadata,
+  fetchAvailableFiscalYearsFromCloud,
+  fetchFiscalYearDataFromCloud,
   fetchTeachersFromFirestore,
   flushPendingSaves,
   hasPendingSaves,
   hasPendingSaveChannel,
+  inferLegacyYearFromSchoolData,
   markMonthSynced,
   markSchoolFieldSynced,
+  subscribeToFiscalYearCloudData,
   subscribeToSchoolCloudData,
   subscribeToTeachersData
 } from './lib/firebaseSync';
@@ -133,9 +160,17 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
     npsn: activeSummary?.npsn || ''
   };
 
-  // 12-Month Store: Maps month index (1 to 12) to MonthlyArchive
+  // Migrasi cache lokal lama ke namespace tahun anggaran sebelum membaca state awal
+  const [initialMigratedYear] = useState<string>(() => migrateSchoolLocalStorageToYear(schoolId));
+  const [activeYear, setActiveYear] = useState<string>(() => getActiveFiscalYearLS(schoolId, initialMigratedYear));
+  const [availableYears, setAvailableYears] = useState<string[]>(() =>
+    getSchoolAvailableYearsLS(schoolId, getActiveFiscalYearLS(schoolId, initialMigratedYear))
+  );
+  const [legacyYear, setLegacyYear] = useState<string>(initialMigratedYear);
+
+  // 12-Month Store: Maps month index (1 to 12) to MonthlyArchive (per schoolId + activeYear)
   const [monthlyStore, setMonthlyStore] = useState<Record<number, MonthlyArchive | null>>(() => {
-    const saved = readLS<Record<number, MonthlyArchive | null> | null>(schoolId, '12months_archive_v3', null);
+    const saved = readLS<Record<number, MonthlyArchive | null> | null>(schoolId, '12months_archive_v3', null, activeYear);
     if (saved && typeof saved === 'object') {
       return { ...EMPTY_MONTHLY_STORE, ...saved };
     }
@@ -144,33 +179,25 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
 
   // Active Month Index (1 = Januari ... 12 = Desember)
   const [activeMonthIndex, setActiveMonthIndex] = useState<number>(() => {
-    const saved = readLS<number>(schoolId, 'active_month_index', 2);
+    const saved = readLS<number>(schoolId, 'active_month_index', 2, activeYear);
     return typeof saved === 'number' && saved >= 1 && saved <= 12 ? saved : 2;
   });
 
   const [data, setData] = useState<TransaksiBKU[]>(() => {
-    const savedStore = readLS<Record<number, MonthlyArchive | null> | null>(schoolId, '12months_archive_v3', null);
-    const savedMonth = readLS<number>(schoolId, 'active_month_index', 2);
+    const savedStore = readLS<Record<number, MonthlyArchive | null> | null>(schoolId, '12months_archive_v3', null, activeYear);
+    const savedMonth = readLS<number>(schoolId, 'active_month_index', 2, activeYear);
     const monthNum = typeof savedMonth === 'number' && savedMonth >= 1 && savedMonth <= 12 ? savedMonth : 2;
     if (savedStore && savedStore[monthNum]?.data && Array.isArray(savedStore[monthNum]?.data)) {
       return ensureTransactionsClassification(savedStore[monthNum]!.data);
     }
-    const saved = readLS<TransaksiBKU[]>(schoolId, 'bku_transactions', []);
+    const saved = readLS<TransaksiBKU[]>(schoolId, 'bku_transactions', [], activeYear);
     return Array.isArray(saved) ? ensureTransactionsClassification(saved) : [];
   });
 
   const [metadata, setMetadata] = useState<SchoolMetadata>(() => {
-    const saved = readLS<Partial<SchoolMetadata> | null>(schoolId, 'school_metadata', null);
-    if (saved && typeof saved === 'object') {
-      return {
-        ...defaultMetadata,
-        ...saved,
-        namaSekolah: saved.namaSekolah || defaultMetadata.namaSekolah,
-        npsn: saved.npsn || defaultMetadata.npsn,
-        logoUrl: saved.logoUrl || defaultMetadata.logoUrl
-      };
-    }
-    return defaultMetadata;
+    const sharedSaved = readLS<Partial<SchoolMetadata> | null>(schoolId, 'school_metadata', null);
+    const yearSaved = readLS<YearScopedMetadata | null>(schoolId, 'year_metadata', null, activeYear);
+    return mergeSchoolAndYearMetadata(defaultMetadata, sharedSaved, yearSaved, activeYear);
   });
 
   const [teachers, setTeachers] = useState<MasterGuru[]>(() => {
@@ -198,6 +225,7 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
   const [isCopied, setIsCopied] = useState(false);
   const [isJsonModalOpen, setIsJsonModalOpen] = useState(false);
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
+  const [isAddYearModalOpen, setIsAddYearModalOpen] = useState(false);
 
   // Cloud Database Synchronization State (Firebase Firestore)
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('idle');
@@ -206,6 +234,7 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
 
   // Tahap 3: Safe switch confirmation & shared-computer safe logout modal states
   const [pendingSwitchTargetId, setPendingSwitchTargetId] = useState<string | null>(null);
+  const [pendingSwitchYear, setPendingSwitchYear] = useState<string | null>(null);
   const [isFlushingSwitch, setIsFlushingSwitch] = useState(false);
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
@@ -217,6 +246,9 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
   });
 
   // Live refs agar realtime onSnapshot listener dapat membandingkan perubahan tanpa stale closure
+  const activeYearRef = useRef<string>(activeYear);
+  const legacyYearRef = useRef<string>(legacyYear);
+  const availableYearsRef = useRef<string[]>(availableYears);
   const activeMonthIndexRef = useRef<number>(activeMonthIndex);
   const metadataRef = useRef<SchoolMetadata>(metadata);
   const teachersRef = useRef<MasterGuru[]>(teachers);
@@ -224,6 +256,15 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
   const eskulListRef = useRef<MasterEskul[]>(eskulList);
   const monthlyStoreRef = useRef<Record<number, MonthlyArchive | null>>(monthlyStore);
 
+  useEffect(() => {
+    activeYearRef.current = activeYear;
+  }, [activeYear]);
+  useEffect(() => {
+    legacyYearRef.current = legacyYear;
+  }, [legacyYear]);
+  useEffect(() => {
+    availableYearsRef.current = availableYears;
+  }, [availableYears]);
   useEffect(() => {
     activeMonthIndexRef.current = activeMonthIndex;
   }, [activeMonthIndex]);
@@ -258,8 +299,8 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
 
   // Indikator anti-salah-sekolah pada tab browser
   useEffect(() => {
-    document.title = `${activeDisplayName} - LPJ Revitalisasi`;
-  }, [activeDisplayName]);
+    document.title = `${activeDisplayName} (TA ${activeYear}) - LPJ Revitalisasi`;
+  }, [activeDisplayName, activeYear]);
 
   // Terima pembaruan nama/NPSN apabila sekolah aktif diubah lewat ManageSchoolsModal
   useEffect(() => {
@@ -309,10 +350,10 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
     };
   }, [schoolId, readOnly]);
 
-  // Inisialisasi Auth State Google Drive & Auto-Connect untuk Pengguna Lama (hanya untuk sekolah aktif)
+  // Inisialisasi Auth State Google Drive & Auto-Connect untuk Pengguna Lama (hanya untuk sekolah + tahun aktif)
   useEffect(() => {
     let isMounted = true;
-    const legacyNpsn = (activeSummary?.npsn || metadata.npsn || '').trim();
+    const legacyNpsn = (activeSummary?.npsn || metadataRef.current.npsn || '').trim();
 
     const unsubscribe = initAuth(
       async (driveUser, token) => {
@@ -322,26 +363,44 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
         setIsExistingUser(true);
         setIsDriveReconnecting(false);
 
-        // Cari file database sekolah di Google Drive berdasarkan schoolId permanen
+        // Cari file database sekolah + tahun anggaran di Google Drive
         try {
           setIsDriveSyncing(true);
           setDriveRealtimeStatus('syncing');
-          const found = await findSchoolDatabaseFile(token, schoolId, legacyNpsn);
+          const found = await findSchoolDatabaseFile(
+            token,
+            schoolId,
+            legacyNpsn,
+            activeYear,
+            legacyYearRef.current
+          );
           if (!isMounted) return;
           if (found) {
             setDriveFile(found);
-            setSavedDriveConnected(driveUser, found.id, schoolId);
+            setSavedDriveConnected(driveUser, found.id, schoolId, activeYear);
             if (!isInitialDriveLoadComplete.current) {
               const remoteData = await loadSchoolDataFromDrive(token, found.id);
               if (!isMounted) return;
-              if (remoteData && (!remoteData.schoolId || remoteData.schoolId === schoolId)) {
-                if (remoteData.metadata) setMetadata((prev) => ({ ...prev, ...remoteData.metadata }));
+              const yearMatches = !remoteData?.fiscalYear || remoteData.fiscalYear === activeYear;
+              if (remoteData && (!remoteData.schoolId || remoteData.schoolId === schoolId) && yearMatches) {
+                if (remoteData.metadata) {
+                  setMetadata((prev) =>
+                    mergeSchoolAndYearMetadata(
+                      prev,
+                      extractSharedSchoolMetadata(remoteData.metadata),
+                      extractYearScopedMetadata(remoteData.metadata),
+                      activeYear
+                    )
+                  );
+                }
                 if (Array.isArray(remoteData.teachers)) setTeachers(sanitizeTeachers(remoteData.teachers));
                 if (Array.isArray(remoteData.students)) setStudents(remoteData.students);
                 if (Array.isArray(remoteData.eskulList)) setEskulList(remoteData.eskulList);
                 if (remoteData.monthlyStore && typeof remoteData.monthlyStore === 'object') {
-                  setMonthlyStore(remoteData.monthlyStore);
-                  const currentMonthArchive = remoteData.monthlyStore[remoteData.activeMonthIndex || activeMonthIndex];
+                  const nextStore = { ...EMPTY_MONTHLY_STORE, ...remoteData.monthlyStore };
+                  setMonthlyStore(nextStore);
+                  const targetM = remoteData.activeMonthIndex || activeMonthIndexRef.current;
+                  const currentMonthArchive = nextStore[targetM];
                   if (currentMonthArchive && currentMonthArchive.data) {
                     setData(ensureTransactionsClassification(currentMonthArchive.data));
                   }
@@ -378,9 +437,9 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
       isMounted = false;
       if (unsubscribe) unsubscribe();
     };
-  }, [schoolId]);
+  }, [schoolId, activeYear]);
 
-  // Realtime Autosave ke Google Drive Sekolah aktif setiap kali data berubah (dilewati saat readOnly / sebelum cloud siap)
+  // Realtime Autosave ke Google Drive Sekolah + Tahun Anggaran aktif setiap kali data berubah
   useEffect(() => {
     if (!currentUser || !accessToken || !isInitialDriveLoadComplete.current || !isInitialCloudLoaded || readOnly) {
       return;
@@ -390,6 +449,7 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
       version: '1.0',
       app: 'SPJ & BKU BOSP',
       schoolId,
+      fiscalYear: activeYear,
       npsn: metadata.npsn || 'default',
       namaSekolah: metadata.namaSekolah || 'Sekolah',
       lastUpdated: new Date().toISOString(),
@@ -437,6 +497,8 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
     accessToken,
     driveFile?.id,
     schoolId,
+    activeYear,
+    isInitialCloudLoaded,
     readOnly
   ]);
 
@@ -455,20 +517,33 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
         const found = await findSchoolDatabaseFile(
           res.accessToken,
           schoolId,
-          metadata.npsn || activeSummary?.npsn
+          metadata.npsn || activeSummary?.npsn,
+          activeYear,
+          legacyYearRef.current
         );
         if (found) {
           setDriveFile(found);
-          setSavedDriveConnected(res.user, found.id, schoolId);
+          setSavedDriveConnected(res.user, found.id, schoolId, activeYear);
           const remoteData = await loadSchoolDataFromDrive(res.accessToken, found.id);
-          if (remoteData && (!remoteData.schoolId || remoteData.schoolId === schoolId)) {
-            if (remoteData.metadata) setMetadata((prev) => ({ ...prev, ...remoteData.metadata }));
+          const yearMatches = !remoteData?.fiscalYear || remoteData.fiscalYear === activeYear;
+          if (remoteData && (!remoteData.schoolId || remoteData.schoolId === schoolId) && yearMatches) {
+            if (remoteData.metadata) {
+              setMetadata((prev) =>
+                mergeSchoolAndYearMetadata(
+                  prev,
+                  extractSharedSchoolMetadata(remoteData.metadata),
+                  extractYearScopedMetadata(remoteData.metadata),
+                  activeYear
+                )
+              );
+            }
             if (Array.isArray(remoteData.teachers)) setTeachers(sanitizeTeachers(remoteData.teachers));
             if (Array.isArray(remoteData.students)) setStudents(remoteData.students);
             if (Array.isArray(remoteData.eskulList)) setEskulList(remoteData.eskulList);
             if (remoteData.monthlyStore && typeof remoteData.monthlyStore === 'object') {
-              setMonthlyStore(remoteData.monthlyStore);
-              const currentMonthArchive = remoteData.monthlyStore[remoteData.activeMonthIndex || activeMonthIndex];
+              const nextStore = { ...EMPTY_MONTHLY_STORE, ...remoteData.monthlyStore };
+              setMonthlyStore(nextStore);
+              const currentMonthArchive = nextStore[remoteData.activeMonthIndex || activeMonthIndex];
               if (currentMonthArchive && currentMonthArchive.data) {
                 setData(ensureTransactionsClassification(currentMonthArchive.data));
               }
@@ -482,6 +557,7 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
             version: '1.0',
             app: 'SPJ & BKU BOSP',
             schoolId,
+            fiscalYear: activeYear,
             npsn: metadata.npsn || 'default',
             namaSekolah: metadata.namaSekolah || 'Sekolah',
             lastUpdated: new Date().toISOString(),
@@ -492,13 +568,13 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
             monthlyStore,
             activeMonthIndex
           };
-          const created = await saveSchoolDataToDrive(res.accessToken, payload, null, schoolId);
+          const created = await saveSchoolDataToDrive(res.accessToken, payload, null, schoolId, activeYear);
           setDriveFile(created);
-          setSavedDriveConnected(res.user, created.id, schoolId);
+          setSavedDriveConnected(res.user, created.id, schoolId, activeYear);
           setLastDriveSync(new Date());
           setDriveRealtimeStatus('synced');
         } else {
-          setSavedDriveConnected(res.user, null, schoolId);
+          setSavedDriveConnected(res.user, null, schoolId, activeYear);
           setDriveRealtimeStatus('idle');
         }
         isInitialDriveLoadComplete.current = true;
@@ -515,7 +591,7 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
   // Handler Logout Akun Google
   const handleDriveLogout = async () => {
     await logoutGoogle();
-    clearSavedDriveConnection(schoolId);
+    clearSavedDriveConnection(schoolId, activeYear);
     setCurrentUser(null);
     setAccessToken(null);
     setDriveFile(null);
@@ -539,6 +615,7 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
         version: '1.0',
         app: 'SPJ & BKU BOSP',
         schoolId,
+        fiscalYear: activeYear,
         npsn: metadata.npsn || 'default',
         namaSekolah: metadata.namaSekolah || 'Sekolah',
         lastUpdated: new Date().toISOString(),
@@ -550,9 +627,9 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
         activeMonthIndex
       };
 
-      const result = await saveSchoolDataToDrive(accessToken, payload, driveFile?.id, schoolId);
+      const result = await saveSchoolDataToDrive(accessToken, payload, driveFile?.id, schoolId, activeYear);
       setDriveFile(result);
-      setSavedDriveConnected(currentUser || {}, result.id, schoolId);
+      setSavedDriveConnected(currentUser || {}, result.id, schoolId, activeYear);
       setLastDriveSync(new Date());
       setDriveRealtimeStatus('synced');
     } catch (err: any) {
@@ -580,12 +657,15 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
         targetFile = await findSchoolDatabaseFile(
           accessToken,
           schoolId,
-          metadata.npsn || activeSummary?.npsn
+          metadata.npsn || activeSummary?.npsn,
+          activeYear,
+          legacyYearRef.current
         );
       }
 
       if (!targetFile) {
-        throw new Error(`Belum ditemukan file database "bosp_database_${schoolId || 'default'}.json" di Google Drive akun ini.`);
+        const expectedFilename = getDriveDatabaseFilename(schoolId, activeYear);
+        throw new Error(`Belum ditemukan file database "${expectedFilename}" di Google Drive akun ini.`);
       }
 
       const remoteData = await loadSchoolDataFromDrive(accessToken, targetFile.id);
@@ -593,13 +673,26 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
         if (remoteData.schoolId && remoteData.schoolId !== schoolId) {
           throw new Error('File database Google Drive ini milik sekolah lain dan tidak dapat dimuat ke sekolah aktif.');
         }
-        if (remoteData.metadata) setMetadata((prev) => ({ ...prev, ...remoteData.metadata }));
+        if (remoteData.fiscalYear && remoteData.fiscalYear !== activeYear) {
+          throw new Error(`File database Google Drive ini untuk TA ${remoteData.fiscalYear}, bukan TA ${activeYear}.`);
+        }
+        if (remoteData.metadata) {
+          setMetadata((prev) =>
+            mergeSchoolAndYearMetadata(
+              prev,
+              extractSharedSchoolMetadata(remoteData.metadata),
+              extractYearScopedMetadata(remoteData.metadata),
+              activeYear
+            )
+          );
+        }
         if (Array.isArray(remoteData.teachers)) setTeachers(sanitizeTeachers(remoteData.teachers));
         if (Array.isArray(remoteData.students)) setStudents(remoteData.students);
         if (Array.isArray(remoteData.eskulList)) setEskulList(remoteData.eskulList);
         if (remoteData.monthlyStore && typeof remoteData.monthlyStore === 'object') {
-          setMonthlyStore(remoteData.monthlyStore);
-          const currentMonthArchive = remoteData.monthlyStore[remoteData.activeMonthIndex || activeMonthIndex];
+          const nextStore = { ...EMPTY_MONTHLY_STORE, ...remoteData.monthlyStore };
+          setMonthlyStore(nextStore);
+          const currentMonthArchive = nextStore[remoteData.activeMonthIndex || activeMonthIndex];
           if (currentMonthArchive && currentMonthArchive.data) {
             setData(ensureTransactionsClassification(currentMonthArchive.data));
           }
@@ -607,7 +700,7 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
         if (remoteData.activeMonthIndex !== undefined) setActiveMonthIndex(remoteData.activeMonthIndex);
 
         setDriveFile(targetFile);
-        setSavedDriveConnected(currentUser || {}, targetFile.id, schoolId);
+        setSavedDriveConnected(currentUser || {}, targetFile.id, schoolId, activeYear);
         setLastDriveSync(new Date());
         setDriveRealtimeStatus('synced');
       }
@@ -620,7 +713,7 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
     }
   };
 
-  // 1. Initial Cloud Boot + Realtime Collaboration Listener (onSnapshot) untuk schoolId aktif
+  // 1. Initial Cloud Boot + Realtime Collaboration Listener (onSnapshot) untuk schoolId + activeYear aktif
   useEffect(() => {
     if (!user) {
       setIsInitialCloudLoaded(false);
@@ -630,6 +723,7 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
     let isMounted = true;
     let unsubscribeSchool: (() => void) | null = null;
     let unsubscribeTeachers: (() => void) | null = null;
+    let unsubscribeFiscalYear: (() => void) | null = null;
 
     const handleCloudStatus = (st: CloudSyncStatus) => {
       if (!isMounted) return;
@@ -647,25 +741,40 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
       }
     };
 
-    const applyCloudSnapshot = (cloudData: SchoolCloudData, isInitialLoad: boolean) => {
+    const applySharedSchoolSnapshot = (cloudData: SchoolCloudData, isInitialLoad: boolean) => {
       if (!isMounted || !cloudData) return;
 
+      if (Array.isArray(cloudData.availableYears) && cloudData.availableYears.length > 0) {
+        const mergedAvail = normalizeYearList(
+          [...cloudData.availableYears, ...availableYearsRef.current, activeYear],
+          activeYear
+        );
+        if (computeSyncHash(mergedAvail) !== computeSyncHash(availableYearsRef.current)) {
+          availableYearsRef.current = mergedAvail;
+          setAvailableYears(mergedAvail);
+          setSchoolAvailableYearsLS(schoolId, mergedAvail);
+        }
+      }
+
       if (cloudData.metadata && !hasPendingSaveChannel(schoolId, 'metadata')) {
-        const nextMeta: SchoolMetadata = {
-          ...defaultMetadata,
-          ...cloudData.metadata,
-          namaSekolah: cloudData.metadata.namaSekolah ?? defaultMetadata.namaSekolah,
-          npsn: cloudData.metadata.npsn ?? defaultMetadata.npsn,
-          logoUrl: cloudData.metadata.logoUrl ?? defaultMetadata.logoUrl
-        };
+        const incomingShared = extractSharedSchoolMetadata(cloudData.metadata);
+        const currentYearMeta = extractYearScopedMetadata(metadataRef.current);
+        const nextMeta = mergeSchoolAndYearMetadata(
+          defaultMetadata,
+          incomingShared,
+          currentYearMeta,
+          activeYear
+        );
         const loadedName = (nextMeta.namaSekolah || '').trim();
         const loadedNpsn = (nextMeta.npsn || '').trim();
         lastRegistryIdentityRef.current = {
           namaSekolah: loadedName,
           npsn: loadedNpsn
         };
-        if (isInitialLoad || computeSyncHash(nextMeta) !== computeSyncHash(metadataRef.current)) {
-          markSchoolFieldSynced(schoolId, 'metadata', nextMeta);
+        const currentSharedHash = computeSyncHash(extractSharedSchoolMetadata(metadataRef.current));
+        const incomingSharedHash = computeSyncHash(extractSharedSchoolMetadata(nextMeta));
+        if (isInitialLoad || incomingSharedHash !== currentSharedHash) {
+          markSchoolFieldSynced(schoolId, 'metadata', extractSharedSchoolMetadata(nextMeta));
           metadataRef.current = nextMeta;
           setMetadata(nextMeta);
         }
@@ -697,10 +806,48 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
           setEskulList(cloudData.eskulList);
         }
       }
+    };
 
-      if (cloudData.monthlyStore && typeof cloudData.monthlyStore === 'object' && !hasPendingSaveChannel(schoolId, 'monthlyStore')) {
+    const applyFiscalYearSnapshot = (yearData: FiscalYearCloudData, isInitialLoad: boolean) => {
+      if (!isMounted || !yearData) return;
+
+      if (yearData.metadata && !hasPendingSaveChannel(schoolId, 'yearMetadata', activeYear)) {
+        const incomingYearMeta = extractYearScopedMetadata(yearData.metadata as Partial<SchoolMetadata>);
+        const currentShared = extractSharedSchoolMetadata(metadataRef.current);
+        const nextMeta = mergeSchoolAndYearMetadata(
+          defaultMetadata,
+          currentShared,
+          incomingYearMeta,
+          activeYear
+        );
+        const currentYearHash = computeSyncHash(extractYearScopedMetadata(metadataRef.current));
+        const incomingYearHash = computeSyncHash(extractYearScopedMetadata(nextMeta));
+        if (isInitialLoad || incomingYearHash !== currentYearHash) {
+          markSchoolFieldSynced(schoolId, 'yearMetadata', extractYearScopedMetadata(nextMeta), activeYear);
+          metadataRef.current = nextMeta;
+          setMetadata(nextMeta);
+        }
+      }
+
+      if (
+        typeof yearData.activeMonthIndex === 'number' &&
+        yearData.activeMonthIndex >= 1 &&
+        yearData.activeMonthIndex <= 12 &&
+        isInitialLoad &&
+        !hasPendingSaveChannel(schoolId, 'activeMonthIndex', activeYear)
+      ) {
+        markSchoolFieldSynced(schoolId, 'activeMonthIndex', yearData.activeMonthIndex, activeYear);
+        activeMonthIndexRef.current = yearData.activeMonthIndex;
+        setActiveMonthIndex(yearData.activeMonthIndex);
+      }
+
+      if (
+        yearData.monthlyStore &&
+        typeof yearData.monthlyStore === 'object' &&
+        !hasPendingSaveChannel(schoolId, 'monthlyStore', activeYear)
+      ) {
         const nextStore: Record<number, MonthlyArchive | null> = isInitialLoad
-          ? { ...EMPTY_MONTHLY_STORE, ...cloudData.monthlyStore }
+          ? { ...EMPTY_MONTHLY_STORE, ...yearData.monthlyStore }
           : { ...monthlyStoreRef.current };
 
         let anyMonthChanged = isInitialLoad;
@@ -708,10 +855,10 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
         const currentMonth = activeMonthIndexRef.current;
 
         for (let m = 1; m <= 12; m++) {
-          const remoteVal = cloudData.monthlyStore[m] ?? null;
+          const remoteVal = yearData.monthlyStore[m] ?? null;
           const localVal = monthlyStoreRef.current[m] ?? null;
           if (isInitialLoad || computeSyncHash(remoteVal) !== computeSyncHash(localVal)) {
-            markMonthSynced(schoolId, m, remoteVal);
+            markMonthSynced(schoolId, m, remoteVal, activeYear);
             nextStore[m] = remoteVal;
             anyMonthChanged = true;
             if (m === currentMonth) {
@@ -727,7 +874,7 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
             const activeArchive = nextStore[currentMonth];
             if (activeArchive?.data && Array.isArray(activeArchive.data)) {
               setData(ensureTransactionsClassification(activeArchive.data));
-            } else if (activeMonthChanged) {
+            } else if (isInitialLoad || activeMonthChanged) {
               setData([]);
             }
           }
@@ -755,41 +902,79 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
       }
 
       try {
-        const [cloudData, cloudTeachers] = await Promise.all([
-          fetchSchoolDataFromCloud(schoolId),
+        const [yearsInfo, fyResult, cloudTeachers] = await Promise.all([
+          fetchAvailableFiscalYearsFromCloud(schoolId),
+          fetchFiscalYearDataFromCloud(schoolId, activeYear),
           fetchTeachersFromFirestore(schoolId)
         ]);
         if (!isMounted) return;
 
-        const mergedInitialCloud: SchoolCloudData | null = cloudData
+        const resolvedLegacyYear =
+          fyResult?.legacyYear ||
+          yearsInfo.legacyYear ||
+          inferLegacyYearFromSchoolData(fyResult?.schoolData || yearsInfo.schoolData) ||
+          initialMigratedYear;
+        legacyYearRef.current = resolvedLegacyYear;
+        setLegacyYear(resolvedLegacyYear);
+
+        const mergedAvail = normalizeYearList(
+          [
+            ...(yearsInfo.availableYears || []),
+            ...getSchoolAvailableYearsLS(schoolId, activeYear),
+            activeYear
+          ],
+          activeYear
+        );
+        availableYearsRef.current = mergedAvail;
+        setAvailableYears(mergedAvail);
+        setSchoolAvailableYearsLS(schoolId, mergedAvail);
+
+        const rawSchoolData = fyResult?.schoolData || yearsInfo.schoolData || null;
+        const mergedSharedCloud: SchoolCloudData | null = rawSchoolData
           ? {
-              ...cloudData,
-              teachers: Array.isArray(cloudTeachers) ? cloudTeachers : cloudData.teachers
+              ...rawSchoolData,
+              teachers: Array.isArray(cloudTeachers) ? cloudTeachers : rawSchoolData.teachers
             }
           : Array.isArray(cloudTeachers)
             ? { teachers: cloudTeachers }
             : null;
 
-        const hasAnyCloudData = Boolean(
-          mergedInitialCloud &&
-            (mergedInitialCloud.teachers ||
-              mergedInitialCloud.students ||
-              mergedInitialCloud.eskulList ||
-              mergedInitialCloud.metadata ||
-              mergedInitialCloud.monthlyStore)
+        const hasSharedCloudData = Boolean(
+          mergedSharedCloud &&
+            (mergedSharedCloud.teachers ||
+              mergedSharedCloud.students ||
+              mergedSharedCloud.eskulList ||
+              mergedSharedCloud.metadata)
         );
 
-        if (hasAnyCloudData && mergedInitialCloud) {
-          applyCloudSnapshot(mergedInitialCloud, true);
+        if (hasSharedCloudData && mergedSharedCloud) {
+          applySharedSchoolSnapshot(mergedSharedCloud, true);
+        }
+
+        const yearHasCloudMonthly = Boolean(
+          fyResult?.yearData?.monthlyStore && Object.keys(fyResult.yearData.monthlyStore).length > 0
+        );
+        const yearHasCloudMeta = Boolean(
+          fyResult?.yearData?.metadata &&
+            Object.keys(extractYearScopedMetadata(fyResult.yearData.metadata as Partial<SchoolMetadata>)).length > 0
+        );
+
+        if (fyResult && (yearHasCloudMonthly || yearHasCloudMeta)) {
+          applyFiscalYearSnapshot(fyResult.yearData, true);
+          setSyncStatus('synced');
+          setLastSyncedTime(new Date());
+        } else if (hasSharedCloudData) {
           setSyncStatus('synced');
           setLastSyncedTime(new Date());
         }
 
-        // Hanya unggah cache lokal ke cloud jika:
-        // - bukan readOnly (viewer)
-        // - sekolah ini memang punya cache lokal
-        // - dan dokumen cloud belum memiliki monthlyStore maupun teachers
-        if (!readOnly && hasSchoolLocalCache(schoolId) && !mergedInitialCloud?.monthlyStore && !mergedInitialCloud?.teachers) {
+        // Hanya unggah cache lokal tahun aktif ke cloud jika dokumen tahun ini di cloud belum memiliki monthlyStore
+        if (
+          !readOnly &&
+          hasSchoolLocalCache(schoolId, activeYear) &&
+          !yearHasCloudMonthly &&
+          !fyResult?.isFromLegacy
+        ) {
           debounceSaveToFirestore(
             schoolId,
             {
@@ -799,18 +984,19 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
               eskulList: eskulListRef.current,
               monthlyStore: monthlyStoreRef.current
             },
-            handleCloudStatus
+            handleCloudStatus,
+            activeYear
           );
-        } else if (!hasAnyCloudData) {
+        } else if (!hasSharedCloudData && !yearHasCloudMonthly && !yearHasCloudMeta) {
           setSyncStatus('synced');
         }
 
-        // Pasang listener realtime untuk dokumen sekolah dan teachers_data
+        // Pasang listener realtime untuk dokumen sekolah (master lintas-tahun), teachers_data, & subkoleksi fiscalYear aktif
         if (!unsubscribeSchool) {
           unsubscribeSchool = subscribeToSchoolCloudData(
             schoolId,
             (remoteData) => {
-              applyCloudSnapshot(remoteData, false);
+              applySharedSchoolSnapshot(remoteData, false);
               if (isMounted) setLastSyncedTime(new Date());
             },
             handleCloudStatus
@@ -821,6 +1007,17 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
             schoolId,
             (remoteTeachers) => {
               applyRemoteTeachers(remoteTeachers);
+              if (isMounted) setLastSyncedTime(new Date());
+            },
+            handleCloudStatus
+          );
+        }
+        if (!unsubscribeFiscalYear) {
+          unsubscribeFiscalYear = subscribeToFiscalYearCloudData(
+            schoolId,
+            activeYear,
+            (remoteYearData) => {
+              applyFiscalYearSnapshot(remoteYearData, false);
               if (isMounted) setLastSyncedTime(new Date());
             },
             handleCloudStatus
@@ -850,27 +1047,29 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
       isMounted = false;
       if (unsubscribeSchool) unsubscribeSchool();
       if (unsubscribeTeachers) unsubscribeTeachers();
+      if (unsubscribeFiscalYear) unsubscribeFiscalYear();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [user, schoolId, readOnly]);
+  }, [user, schoolId, activeYear, readOnly]);
 
-  // 2. Simpan ke localStorage per sekolah sebagai cache offline cepat
+  // 2. Simpan ke localStorage per sekolah & per tahun anggaran sebagai cache offline cepat
   useEffect(() => {
-    writeLS(schoolId, '12months_archive_v3', monthlyStore);
-  }, [schoolId, monthlyStore]);
-
-  useEffect(() => {
-    writeLS(schoolId, 'active_month_index', activeMonthIndex);
-  }, [schoolId, activeMonthIndex]);
+    writeLS(schoolId, '12months_archive_v3', monthlyStore, activeYear);
+  }, [schoolId, activeYear, monthlyStore]);
 
   useEffect(() => {
-    writeLS(schoolId, 'bku_transactions', data);
-  }, [schoolId, data]);
+    writeLS(schoolId, 'active_month_index', activeMonthIndex, activeYear);
+  }, [schoolId, activeYear, activeMonthIndex]);
 
   useEffect(() => {
-    writeLS(schoolId, 'school_metadata', metadata);
-  }, [schoolId, metadata]);
+    writeLS(schoolId, 'bku_transactions', data, activeYear);
+  }, [schoolId, activeYear, data]);
+
+  useEffect(() => {
+    writeLS(schoolId, 'school_metadata', extractSharedSchoolMetadata(metadata));
+    writeLS(schoolId, 'year_metadata', extractYearScopedMetadata(metadata), activeYear);
+  }, [schoolId, activeYear, metadata]);
 
   useEffect(() => {
     writeLS(schoolId, 'master_teachers', teachers);
@@ -884,14 +1083,20 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
     writeLS(schoolId, 'master_eskul', eskulList);
   }, [schoolId, eskulList]);
 
-  // 3. Sinkronkan otomatis ke Cloud Firestore secara granular per bagian (dilewati saat readOnly)
+  // 3. Sinkronkan otomatis ke Cloud Firestore secara granular (terpisah antara master sekolah vs data tahun anggaran)
   useEffect(() => {
     if (!user || !isInitialCloudLoaded || readOnly) return;
-    debounceSaveSchoolField(schoolId, 'metadata', metadata, (st) => {
+    const sharedMeta = extractSharedSchoolMetadata(metadata);
+    debounceSaveSchoolField(schoolId, 'metadata', sharedMeta, (st) => {
       setSyncStatus(st);
       if (st === 'synced') setLastSyncedTime(new Date());
     });
-  }, [metadata, isInitialCloudLoaded, user, schoolId, readOnly]);
+    const yearMeta = extractYearScopedMetadata(metadata);
+    debounceSaveYearMetadata(schoolId, activeYear, yearMeta, (st) => {
+      setSyncStatus(st);
+      if (st === 'synced') setLastSyncedTime(new Date());
+    });
+  }, [metadata, isInitialCloudLoaded, user, schoolId, activeYear, readOnly]);
 
   useEffect(() => {
     if (!user || !isInitialCloudLoaded || readOnly) return;
@@ -919,11 +1124,16 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
 
   useEffect(() => {
     if (!user || !isInitialCloudLoaded || readOnly) return;
-    debounceSaveChangedMonthsToFirestore(schoolId, monthlyStore, (st) => {
+    debounceSaveChangedMonthsToYearFirestore(schoolId, activeYear, monthlyStore, (st) => {
       setSyncStatus(st);
       if (st === 'synced') setLastSyncedTime(new Date());
     });
-  }, [monthlyStore, isInitialCloudLoaded, user, schoolId, readOnly]);
+  }, [monthlyStore, isInitialCloudLoaded, user, schoolId, activeYear, readOnly]);
+
+  useEffect(() => {
+    if (!user || !isInitialCloudLoaded || readOnly) return;
+    debounceSaveYearActiveMonthIndex(schoolId, activeYear, activeMonthIndex);
+  }, [activeMonthIndex, isInitialCloudLoaded, user, schoolId, activeYear, readOnly]);
 
   // 4. Sinkronkan perubahan nama sekolah / NPSN ke ringkasan mySchools (debounce 1.5s)
   useEffect(() => {
@@ -954,7 +1164,7 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
     return () => clearTimeout(timer);
   }, [metadata.namaSekolah, metadata.npsn, isInitialCloudLoaded, readOnly, user, schoolId]);
 
-  // Manual trigger untuk force sync ke cloud
+  // Manual trigger untuk force sync ke cloud (sesuai schoolId + activeYear)
   const handleForceCloudSync = () => {
     if (!user || readOnly) return;
     setSyncStatus('syncing');
@@ -971,7 +1181,8 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
       (st) => {
         setSyncStatus(st);
         if (st === 'synced') setLastSyncedTime(new Date());
-      }
+      },
+      activeYear
     );
   };
 
@@ -985,11 +1196,13 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
         setMetadata((prev) => ({
           ...prev,
           ...archive.metadata,
+          tahunAnggaran: activeYear,
           bulanTahun: archive.bulanTahun
         }));
       } else {
         setMetadata((prev) => ({
           ...prev,
+          tahunAnggaran: activeYear,
           bulanTahun: archive.bulanTahun
         }));
       }
@@ -997,10 +1210,11 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
       setData([]);
       setMetadata((prev) => ({
         ...prev,
-        bulanTahun: `${MONTH_NAMES_ID[monthNum - 1]} 2026`
+        tahunAnggaran: activeYear,
+        bulanTahun: `${MONTH_NAMES_ID[monthNum - 1]} ${activeYear}`
       }));
     }
-    removeLS(schoolId, 'managed_barang_list');
+    removeLS(schoolId, 'managed_barang_list', activeYear);
   };
 
   // Handler: Deleting transactions of a specific month
@@ -1013,7 +1227,7 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
     if (activeMonthIndex === monthNum) {
       setData([]);
     }
-    removeLS(schoolId, 'managed_barang_list');
+    removeLS(schoolId, 'managed_barang_list', activeYear);
   };
 
   const toggleRow = (idx: number) => {
@@ -1057,7 +1271,8 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
     const detected = detectMonthYearFromData(
       classifiedData,
       newMetadata?.bulanTahun,
-      fileInfo?.bkuFileName
+      fileInfo?.bkuFileName,
+      activeYear
     );
     const targetMonthIndex = detected.monthIndex || activeMonthIndex || 2;
     const newArchive = createMonthlyArchive(
@@ -1066,7 +1281,8 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
       {
         bkuFileName: fileInfo?.bkuFileName,
         rkasFileName: fileInfo?.rkasFileName,
-        rkasItems
+        rkasItems,
+        fallbackYear: activeYear
       }
     );
 
@@ -1082,16 +1298,18 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
       setMetadata((prev) => ({
         ...prev,
         ...newMetadata,
+        tahunAnggaran: activeYear,
         bulanTahun: newArchive.bulanTahun
       }));
     } else {
       setMetadata((prev) => ({
         ...prev,
+        tahunAnggaran: activeYear,
         bulanTahun: newArchive.bulanTahun
       }));
     }
 
-    removeLS(schoolId, 'managed_barang_list');
+    removeLS(schoolId, 'managed_barang_list', activeYear);
 
     const newExpanded: Record<number, boolean> = {};
     newData.slice(0, 5).forEach((_, idx) => {
@@ -1131,20 +1349,24 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
       [activeMonthIndex]: null
     }));
     setExpandedRows({});
-    removeLS(schoolId, 'managed_barang_list');
+    removeLS(schoolId, 'managed_barang_list', activeYear);
   };
 
   const handleResetDefault = () => {
     if (readOnly) return;
     setData([]);
+    setMonthlyStore({ ...EMPTY_MONTHLY_STORE });
     setMetadata((prev) => ({
       ...initialSchoolMaster,
+      ...extractSharedSchoolMetadata(prev),
+      tahunAnggaran: activeYear,
+      bulanTahun: `Februari ${activeYear}`,
       namaSekolah: prev.namaSekolah || activeSummary?.namaSekolah || '',
       npsn: prev.npsn || activeSummary?.npsn || ''
     }));
-    removeLS(schoolId, 'managed_barang_list');
-    removeLS(schoolId, 'bku_transactions');
-    removeLS(schoolId, 'school_metadata');
+    removeLS(schoolId, 'managed_barang_list', activeYear);
+    removeLS(schoolId, 'bku_transactions', activeYear);
+    removeLS(schoolId, 'year_metadata', activeYear);
     setExpandedRows({});
   };
 
@@ -1152,6 +1374,8 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
     if (readOnly) return;
     setMetadata((prev) => ({
       ...initialSchoolMaster,
+      tahunAnggaran: activeYear,
+      bulanTahun: `Februari ${activeYear}`,
       namaSekolah: prev.namaSekolah || activeSummary?.namaSekolah || '',
       npsn: prev.npsn || activeSummary?.npsn || ''
     }));
@@ -1159,11 +1383,12 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
     setStudents([]);
     setEskulList([]);
     removeLS(schoolId, 'school_metadata');
+    removeLS(schoolId, 'year_metadata', activeYear);
     removeLS(schoolId, 'master_teachers');
     removeLS(schoolId, 'master_students');
     removeLS(schoolId, 'master_eskul');
     removeLS(schoolId, 'managed_personnel_tags');
-    removeLS(schoolId, 'managed_barang_list');
+    removeLS(schoolId, 'managed_barang_list', activeYear);
     removeLS(schoolId, 'unified_logistik_items');
   };
 
@@ -1199,7 +1424,7 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `BKU_RKAS_BOSP_${metadata.npsn || schoolId}.json`;
+    a.download = `BKU_RKAS_BOSP_${metadata.npsn || schoolId}_TA${activeYear}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -1208,12 +1433,125 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
 
   const kwitansiCount = data.filter((d) => d.tipe_transaksi === 'Pengeluaran' && d.no_bku !== '-').length;
 
-  const waitForFlushWithTimeout = async () => {
+  const waitForFlushWithTimeout = async (targetFiscalYear?: string) => {
     if (readOnly) return;
     await Promise.race([
-      flushPendingSaves(schoolId),
+      flushPendingSaves(schoolId, targetFiscalYear),
       new Promise<void>((resolve) => setTimeout(resolve, 5000))
     ]);
+  };
+
+  const performSwitchFiscalYear = (targetYear: string) => {
+    const cleanYear = extractYearString(targetYear, DEFAULT_FISCAL_YEAR);
+    setIsInitialCloudLoaded(false);
+    isInitialDriveLoadComplete.current = false;
+    setDriveFile(null);
+    setActiveFiscalYearLS(schoolId, cleanYear);
+
+    const nextStoreRaw = readLS<Record<number, MonthlyArchive | null> | null>(
+      schoolId,
+      '12months_archive_v3',
+      null,
+      cleanYear
+    );
+    const nextStore =
+      nextStoreRaw && typeof nextStoreRaw === 'object'
+        ? { ...EMPTY_MONTHLY_STORE, ...nextStoreRaw }
+        : { ...EMPTY_MONTHLY_STORE };
+    const savedMonth = readLS<number>(schoolId, 'active_month_index', 2, cleanYear);
+    const nextMonth = typeof savedMonth === 'number' && savedMonth >= 1 && savedMonth <= 12 ? savedMonth : 2;
+    let nextData: TransaksiBKU[] = [];
+    if (nextStore[nextMonth]?.data && Array.isArray(nextStore[nextMonth]?.data)) {
+      nextData = ensureTransactionsClassification(nextStore[nextMonth]!.data);
+    } else {
+      const savedBku = readLS<TransaksiBKU[]>(schoolId, 'bku_transactions', [], cleanYear);
+      if (Array.isArray(savedBku)) {
+        nextData = ensureTransactionsClassification(savedBku);
+      }
+    }
+
+    const sharedMeta = readLS<Partial<SchoolMetadata> | null>(
+      schoolId,
+      'school_metadata',
+      extractSharedSchoolMetadata(metadataRef.current)
+    );
+    const yearMeta = readLS<YearScopedMetadata | null>(schoolId, 'year_metadata', null, cleanYear);
+    const nextMeta = mergeSchoolAndYearMetadata(defaultMetadata, sharedMeta, yearMeta, cleanYear);
+    const nextAvail = normalizeYearList([...availableYearsRef.current, cleanYear], cleanYear);
+
+    monthlyStoreRef.current = nextStore;
+    activeMonthIndexRef.current = nextMonth;
+    metadataRef.current = nextMeta;
+    activeYearRef.current = cleanYear;
+    availableYearsRef.current = nextAvail;
+
+    setMonthlyStore(nextStore);
+    setActiveMonthIndex(nextMonth);
+    setData(nextData);
+    setMetadata(nextMeta);
+    setAvailableYears(nextAvail);
+    setSchoolAvailableYearsLS(schoolId, nextAvail);
+    setExpandedRows({});
+    setActiveYear(cleanYear);
+  };
+
+  const handleRequestSelectFiscalYear = (targetYear: string) => {
+    if (!targetYear || targetYear === activeYear) return;
+    if (!readOnly && (syncStatus !== 'synced' || hasPendingSaves(schoolId, activeYear))) {
+      setPendingSwitchYear(targetYear);
+      return;
+    }
+    performSwitchFiscalYear(targetYear);
+  };
+
+  const handleConfirmSwitchYear = async () => {
+    if (!pendingSwitchYear || isFlushingSwitch) return;
+    const targetYear = pendingSwitchYear;
+    setIsFlushingSwitch(true);
+    try {
+      await waitForFlushWithTimeout(activeYear);
+    } finally {
+      setIsFlushingSwitch(false);
+      setPendingSwitchYear(null);
+      performSwitchFiscalYear(targetYear);
+    }
+  };
+
+  const handleCreateFiscalYear = async (newYear: string, copyLeaders: boolean) => {
+    if (readOnly) return;
+    const cleanYear = extractYearString(newYear, DEFAULT_FISCAL_YEAR);
+    const initYearMeta: YearScopedMetadata = {
+      tahunAnggaran: cleanYear,
+      bulanTahun: `Februari ${cleanYear}`,
+      sumberDana: copyLeaders
+        ? metadataRef.current.sumberDana || initialSchoolMaster.sumberDana
+        : initialSchoolMaster.sumberDana,
+      kepalaSekolah: copyLeaders ? metadataRef.current.kepalaSekolah : '',
+      nipKepalaSekolah: copyLeaders ? metadataRef.current.nipKepalaSekolah : '',
+      bendahara: copyLeaders ? metadataRef.current.bendahara : '',
+      nipBendahara: copyLeaders ? metadataRef.current.nipBendahara : '',
+      namaBendahara: copyLeaders ? metadataRef.current.namaBendahara : '',
+      kepalaSekolahList: copyLeaders
+        ? (metadataRef.current.kepalaSekolahList || []).map((p) => ({ ...p }))
+        : [],
+      bendaharaList: copyLeaders
+        ? (metadataRef.current.bendaharaList || []).map((p) => ({ ...p }))
+        : []
+    };
+
+    const nextAvail = normalizeYearList([...availableYearsRef.current, cleanYear], cleanYear);
+    setAvailableYears(nextAvail);
+    availableYearsRef.current = nextAvail;
+    setSchoolAvailableYearsLS(schoolId, nextAvail);
+
+    writeLS(schoolId, 'year_metadata', initYearMeta, cleanYear);
+    writeLS(schoolId, '12months_archive_v3', { ...EMPTY_MONTHLY_STORE }, cleanYear);
+    writeLS(schoolId, 'active_month_index', 2, cleanYear);
+    writeLS(schoolId, 'bku_transactions', [], cleanYear);
+
+    await waitForFlushWithTimeout(activeYear);
+    await createFiscalYearInCloud(schoolId, cleanYear, initYearMeta, nextAvail, legacyYearRef.current);
+    performSwitchFiscalYear(cleanYear);
   };
 
   const handleRequestSelectSchool = (targetSchoolId: string) => {
@@ -1251,7 +1589,7 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
       // ignore flush error before logout
     }
     try {
-      clearSavedDriveConnection(schoolId);
+      clearSavedDriveConnection(schoolId, activeYear);
       clearAllBospStorage();
       await logoutGoogle();
     } catch (err) {
@@ -1265,10 +1603,10 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
     : null;
   const hasUnsyncedChanges = !readOnly && (syncStatus !== 'synced' || hasPendingSaves(schoolId));
 
-  // Overlay penuh selama data awal sekolah dimuat dari cloud: JANGAN merender tab data sebelum isInitialCloudLoaded true
+  // Overlay penuh selama data awal sekolah & tahun anggaran dimuat dari cloud: JANGAN merender tab data sebelum isInitialCloudLoaded true
   if (!isInitialCloudLoaded) {
     return (
-      <SchoolContext.Provider value={{ schoolId, role, readOnly }}>
+      <SchoolContext.Provider value={{ schoolId, role, readOnly, fiscalYear: activeYear, availableYears }}>
         <div
           className="fixed inset-0 z-50 bg-slate-100 flex flex-col items-center justify-center p-6 text-center"
           role="status"
@@ -1276,10 +1614,10 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
         >
           <div className="w-12 h-12 border-4 border-emerald-200 border-t-emerald-600 rounded-full animate-spin" />
           <p className="mt-4 text-base font-bold text-slate-900">
-            Memuat {activeDisplayName}...
+            Memuat {activeDisplayName} (TA {activeYear})...
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Mengambil data terbaru sekolah dari cloud
+            Mengambil data terbaru sekolah &amp; tahun anggaran dari cloud
           </p>
         </div>
       </SchoolContext.Provider>
@@ -1287,7 +1625,7 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
   }
 
   return (
-    <SchoolContext.Provider value={{ schoolId, role, readOnly }}>
+    <SchoolContext.Provider value={{ schoolId, role, readOnly, fiscalYear: activeYear, availableYears }}>
       <div className="min-h-screen bg-slate-100/70 text-slate-800 font-sans antialiased flex flex-col lg:flex-row print:bg-white print:min-h-0 print:block print:p-0 print:m-0">
         {/* Sidebar Navigation */}
         <Sidebar
@@ -1309,6 +1647,8 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
           isSuperAdmin={isSuperAdmin}
           onOpenUserManagement={onOpenUserManagement}
           onRequestLogout={handleRequestLogout}
+          onSelectFiscalYear={handleRequestSelectFiscalYear}
+          onOpenAddFiscalYear={() => setIsAddYearModalOpen(true)}
         />
 
         {/* Main Content Area */}
@@ -1351,10 +1691,18 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
             isSuperAdmin={isSuperAdmin}
             onOpenUserManagement={onOpenUserManagement}
             onRequestLogout={handleRequestLogout}
+            fiscalYear={activeYear}
+            availableYears={availableYears}
+            onSelectFiscalYear={handleRequestSelectFiscalYear}
+            onOpenAddFiscalYear={() => setIsAddYearModalOpen(true)}
+            readOnly={readOnly}
           />
 
-          {/* Tab View Contents */}
-          <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6 print:max-w-none print:w-full print:p-0 print:m-0 print:space-y-0">
+          {/* Tab View Contents (key=${schoolId}:${activeYear} memaksa remount penuh agar state submodul tidak bocor antar tahun) */}
+          <main
+            key={`${schoolId}:${activeYear}`}
+            className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6 print:max-w-none print:w-full print:p-0 print:m-0 print:space-y-0"
+          >
             {readOnly && (
               <div className="bg-amber-50 border border-amber-300 text-amber-900 rounded-xl px-4 py-2.5 text-xs font-semibold flex items-center gap-2 no-print">
                 <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
@@ -1479,10 +1827,10 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
             {/* Footer info */}
             <footer className="flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500 pt-6 border-t border-slate-200 no-print">
               <div>
-                Sistem Pengolah Data BKU & RKAS BOSP &bull; {metadata.namaSekolah} ({metadata.bulanTahun}).
+                Sistem Pengolah Data BKU &amp; RKAS BOSP &bull; {metadata.namaSekolah} ({metadata.bulanTahun} &bull; TA {activeYear}).
               </div>
               <div className="mt-1 sm:mt-0 font-mono text-[11px]">
-                Kwitansi Resmi &bull; Master Data &bull; TTD Kepala Sekolah & Bendahara &bull; Rekonsiliasi Terpadu
+                Kwitansi Resmi &bull; Master Data &bull; TTD Kepala Sekolah &amp; Bendahara &bull; Rekonsiliasi Terpadu
               </div>
             </footer>
           </main>
@@ -1490,6 +1838,7 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
 
         {/* JSON Viewer Modal */}
         <JsonViewerModal
+          key={`json-${schoolId}:${activeYear}`}
           isOpen={isJsonModalOpen}
           onClose={() => setIsJsonModalOpen(false)}
           data={data}
@@ -1500,12 +1849,82 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
 
         {/* Upload Modal */}
         <UploadModal
+          key={`upload-${schoolId}:${activeYear}`}
           isOpen={isUploadModalOpen && !readOnly}
           onClose={() => setIsUploadModalOpen(false)}
           onDataGenerated={handleDataGenerated}
           monthlyStore={monthlyStore}
           activeMonthIndex={activeMonthIndex}
         />
+
+        {/* Modal Tambah Tahun Anggaran Baru */}
+        <AddFiscalYearModal
+          isOpen={isAddYearModalOpen}
+          onClose={() => setIsAddYearModalOpen(false)}
+          existingYears={availableYears}
+          activeYear={activeYear}
+          schoolName={activeDisplayName}
+          onCreateYear={handleCreateFiscalYear}
+        />
+
+        {/* Modal Konfirmasi Pindah Tahun Anggaran saat masih ada perubahan belum tersimpan */}
+        {pendingSwitchYear && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 no-print"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center shrink-0">
+                  {isFlushingSwitch ? (
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-5 h-5" />
+                  )}
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Menyimpan data TA {activeYear} sebelum berpindah
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-600 leading-relaxed">
+                    Perubahan pada <strong>TA {activeYear}</strong> belum selesai tersinkron ke cloud. Sistem akan menyelesaikan penyimpanan terlebih dahulu sebelum membuka{' '}
+                    <strong>TA {pendingSwitchYear}</strong>.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  disabled={isFlushingSwitch}
+                  onClick={() => setPendingSwitchYear(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer disabled:opacity-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={isFlushingSwitch}
+                  onClick={() => void handleConfirmSwitchYear()}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  {isFlushingSwitch ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Menyimpan &amp; Pindah TA...</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Simpan &amp; Buka TA {pendingSwitchYear}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Modal Konfirmasi Pindah Sekolah saat masih ada perubahan belum tersimpan */}
         {pendingSwitchTargetId && (

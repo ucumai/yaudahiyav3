@@ -725,3 +725,21 @@ export interface EmailSchoolInvite {
   createdAt?: any;
 }
 
+export interface YearScopedMetadata {
+  tahunAnggaran?: string;
+  bulanTahun?: string;
+  sumberDana?: string;
+  kepalaSekolah?: string;
+  nipKepalaSekolah?: string;
+  bendahara?: string;
+  nipBendahara?: string;
+  namaBendahara?: string;
+  kepalaSekolahList?: PejabatPeriode[];
+  bendaharaList?: PejabatPeriode[];
+}
+
+export interface FiscalYearSummary {
+  year: string;
+  hasData?: boolean;
+  lastUpdated?: string;
+}

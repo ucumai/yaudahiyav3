@@ -90,7 +90,7 @@ export const SummaryCards: React.FC<SummaryCardsProps> = ({ data }) => {
             {formatRupiah(saldoAkhir)}
           </div>
           <p className="text-xs text-indigo-700 mt-0.5">
-            Sesuai penutupan BKU 28 Feb 2026
+            Sesuai penutupan BKU periode aktif
           </p>
         </div>
       </div>

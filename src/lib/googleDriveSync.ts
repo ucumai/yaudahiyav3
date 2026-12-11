@@ -5,6 +5,7 @@ export interface SchoolDatabasePayload {
   version: string;
   app: string;
   schoolId?: string;
+  fiscalYear?: string;
   npsn: string;
   namaSekolah: string;
   lastUpdated: string;
@@ -25,6 +26,14 @@ export interface GoogleDriveFileInfo {
   modifiedTime?: string;
   size?: string;
   webViewLink?: string;
+}
+
+export function getDriveDatabaseFilename(schoolId?: string, fiscalYear?: string): string {
+  const safeId = schoolId || 'default';
+  if (fiscalYear && /^20\d{2}$/.test(fiscalYear.trim())) {
+    return `bosp_database_${safeId}_y${fiscalYear.trim()}.json`;
+  }
+  return `bosp_database_${safeId}.json`;
 }
 
 async function searchDriveFileByName(
@@ -84,38 +93,53 @@ async function renameDriveFile(
   return (await res.json()) as GoogleDriveFileInfo;
 }
 
-// Menemukan file database sekolah yang ada di Google Drive pengguna berdasarkan schoolId permanen.
-// Untuk sekolah hasil klaim (schoolId diawali 'sekolah_'), bila file format baru belum ada,
-// cari nama lama `bosp_database_<npsn>.json` lalu ganti namanya ke format baru lewat Drive API.
+/**
+ * Menemukan file database sekolah + tahun anggaran pada Google Drive pengguna.
+ * Fallback ke nama file lama tanpa tahun HANYA bila fiscalYear cocok dengan legacyYear.
+ */
 export async function findSchoolDatabaseFile(
   accessToken: string,
   schoolId: string,
-  legacyNpsn?: string
+  legacyNpsn?: string,
+  fiscalYear?: string,
+  legacyYear?: string
 ): Promise<GoogleDriveFileInfo | null> {
   try {
-    const targetFilename = `bosp_database_${schoolId || 'default'}.json`;
+    const targetFilename = getDriveDatabaseFilename(schoolId, fiscalYear);
     const primaryMatch = await searchDriveFileByName(accessToken, targetFilename);
     if (primaryMatch) {
       return primaryMatch;
     }
 
-    if (schoolId.startsWith('sekolah_')) {
-      const derivedSuffix = schoolId.slice('sekolah_'.length).trim();
-      const candidates = Array.from(
-        new Set(
-          [legacyNpsn?.trim(), derivedSuffix].filter(
-            (v): v is string => Boolean(v)
-          )
-        )
-      );
+    const canCheckLegacyFile = !fiscalYear || !legacyYear || fiscalYear === legacyYear;
+    if (canCheckLegacyFile) {
+      const legacySchoolFilename = `bosp_database_${schoolId || 'default'}.json`;
+      if (legacySchoolFilename !== targetFilename) {
+        const legacyMatch = await searchDriveFileByName(accessToken, legacySchoolFilename);
+        if (legacyMatch) {
+          const renamed = await renameDriveFile(accessToken, legacyMatch.id, targetFilename);
+          return renamed || { ...legacyMatch, name: targetFilename };
+        }
+      }
 
-      for (const npsnCandidate of candidates) {
-        const legacyFilename = `bosp_database_${npsnCandidate}.json`;
-        if (legacyFilename === targetFilename) continue;
-        const legacyFile = await searchDriveFileByName(accessToken, legacyFilename);
-        if (legacyFile) {
-          const renamed = await renameDriveFile(accessToken, legacyFile.id, targetFilename);
-          return renamed || { ...legacyFile, name: targetFilename };
+      if (schoolId.startsWith('sekolah_')) {
+        const derivedSuffix = schoolId.slice('sekolah_'.length).trim();
+        const candidates = Array.from(
+          new Set(
+            [legacyNpsn?.trim(), derivedSuffix].filter(
+              (v): v is string => Boolean(v)
+            )
+          )
+        );
+
+        for (const npsnCandidate of candidates) {
+          const legacyFilename = `bosp_database_${npsnCandidate}.json`;
+          if (legacyFilename === targetFilename) continue;
+          const legacyFile = await searchDriveFileByName(accessToken, legacyFilename);
+          if (legacyFile) {
+            const renamed = await renameDriveFile(accessToken, legacyFile.id, targetFilename);
+            return renamed || { ...legacyFile, name: targetFilename };
+          }
         }
       }
     }
@@ -127,7 +151,6 @@ export async function findSchoolDatabaseFile(
   }
 }
 
-// Membaca isi file database JSON dari Google Drive
 export async function loadSchoolDataFromDrive(
   accessToken: string,
   fileId: string
@@ -153,18 +176,18 @@ export async function loadSchoolDataFromDrive(
   }
 }
 
-// Menyimpan atau memperbarui data database sekolah langsung ke Google Drive
 export async function saveSchoolDataToDrive(
   accessToken: string,
   payload: SchoolDatabasePayload,
   existingFileId?: string | null,
-  schoolId?: string
+  schoolId?: string,
+  fiscalYear?: string
 ): Promise<GoogleDriveFileInfo> {
   const targetSchoolId = schoolId || payload.schoolId;
-  const filename = `bosp_database_${targetSchoolId || 'default'}.json`;
+  const targetYear = fiscalYear || payload.fiscalYear;
+  const filename = getDriveDatabaseFilename(targetSchoolId, targetYear);
   const fileContent = JSON.stringify(payload, null, 2);
 
-  // Jika file sudah ada, lakukan UPDATE (PATCH) konten file
   if (existingFileId) {
     const uploadUrl = `https://www.googleapis.com/upload/drive/v3/files/${existingFileId}?uploadType=media`;
     const res = await fetch(uploadUrl, {
@@ -178,7 +201,6 @@ export async function saveSchoolDataToDrive(
 
     if (!res.ok) {
       if (res.status === 401) throw new Error('UNAUTHORIZED');
-      // Jika file hilang (404), fallback buat baru di bawah
       if (res.status !== 404) {
         throw new Error(`Gagal update file di Drive: HTTP ${res.status}`);
       }
@@ -192,11 +214,10 @@ export async function saveSchoolDataToDrive(
     }
   }
 
-  // Jika file belum ada, buat file baru menggunakan multipart upload
   const metadata = {
     name: filename,
     mimeType: 'application/json',
-    description: `Database SPJ & BKU BOSP Resmi untuk ${payload.metadata.namaSekolah} (NPSN: ${payload.metadata.npsn})`,
+    description: `Database SPJ & BKU BOSP Resmi untuk ${payload.metadata.namaSekolah} (NPSN: ${payload.metadata.npsn}${targetYear ? `, TA: ${targetYear}` : ''})`,
   };
 
   const boundary = '-------314159265358979323846';
@@ -250,12 +271,12 @@ export function isExistingDriveUser(): boolean {
   }
 }
 
-export function getSavedDriveUserInfo(schoolId?: string): { email?: string; name?: string; fileId?: string } {
+export function getSavedDriveUserInfo(schoolId?: string, fiscalYear?: string): { email?: string; name?: string; fileId?: string } {
   try {
     return {
       email: localStorage.getItem(GDRIVE_STORAGE_KEYS.USER_EMAIL) || undefined,
       name: localStorage.getItem(GDRIVE_STORAGE_KEYS.USER_NAME) || undefined,
-      fileId: schoolId ? readLS<string | undefined>(schoolId, 'gdrive_file_id', undefined) : undefined,
+      fileId: schoolId ? readLS<string | undefined>(schoolId, 'gdrive_file_id', undefined, fiscalYear) : undefined,
     };
   } catch {
     return {};
@@ -265,29 +286,30 @@ export function getSavedDriveUserInfo(schoolId?: string): { email?: string; name
 export function setSavedDriveConnected(
   user: { email?: string | null; displayName?: string | null },
   fileId?: string | null,
-  schoolId?: string
+  schoolId?: string,
+  fiscalYear?: string
 ) {
   try {
     localStorage.setItem(GDRIVE_STORAGE_KEYS.HAS_CONNECTED, 'true');
     if (user.email) localStorage.setItem(GDRIVE_STORAGE_KEYS.USER_EMAIL, user.email);
     if (user.displayName) localStorage.setItem(GDRIVE_STORAGE_KEYS.USER_NAME, user.displayName);
     if (schoolId) {
-      if (fileId) writeLS(schoolId, 'gdrive_file_id', fileId);
-      writeLS(schoolId, 'gdrive_last_sync', new Date().toISOString());
+      if (fileId) writeLS(schoolId, 'gdrive_file_id', fileId, fiscalYear);
+      writeLS(schoolId, 'gdrive_last_sync', new Date().toISOString(), fiscalYear);
     }
   } catch (e) {
     console.warn('Gagal menyimpan status Google Drive di localStorage', e);
   }
 }
 
-export function clearSavedDriveConnection(schoolId?: string) {
+export function clearSavedDriveConnection(schoolId?: string, fiscalYear?: string) {
   try {
     localStorage.removeItem(GDRIVE_STORAGE_KEYS.HAS_CONNECTED);
     localStorage.removeItem(GDRIVE_STORAGE_KEYS.USER_EMAIL);
     localStorage.removeItem(GDRIVE_STORAGE_KEYS.USER_NAME);
     if (schoolId) {
-      removeLS(schoolId, 'gdrive_file_id');
-      removeLS(schoolId, 'gdrive_last_sync');
+      removeLS(schoolId, 'gdrive_file_id', fiscalYear);
+      removeLS(schoolId, 'gdrive_last_sync', fiscalYear);
     }
   } catch (e) {
     console.warn('Gagal menghapus status Google Drive di localStorage', e);
@@ -304,7 +326,9 @@ export function triggerDebouncedDriveSave(
   delay: number = 1500
 ) {
   const targetSchoolId = payload.schoolId || 'default';
-  const existingTimer = driveDebounceTimers.get(targetSchoolId);
+  const targetYear = payload.fiscalYear || '';
+  const timerKey = targetYear ? `${targetSchoolId}:y${targetYear}` : targetSchoolId;
+  const existingTimer = driveDebounceTimers.get(timerKey);
   if (existingTimer) {
     clearTimeout(existingTimer);
   }
@@ -312,10 +336,10 @@ export function triggerDebouncedDriveSave(
   onStatusChange('syncing');
 
   const timer = setTimeout(async () => {
-    driveDebounceTimers.delete(targetSchoolId);
+    driveDebounceTimers.delete(timerKey);
     try {
-      const file = await saveSchoolDataToDrive(accessToken, payload, existingFileId, targetSchoolId);
-      setSavedDriveConnected({}, file.id, payload.schoolId);
+      const file = await saveSchoolDataToDrive(accessToken, payload, existingFileId, targetSchoolId, targetYear || undefined);
+      setSavedDriveConnected({}, file.id, payload.schoolId, targetYear || undefined);
       onStatusChange('synced', file);
     } catch (err: any) {
       if (err?.message === 'UNAUTHORIZED') {
@@ -327,5 +351,5 @@ export function triggerDebouncedDriveSave(
     }
   }, delay);
 
-  driveDebounceTimers.set(targetSchoolId, timer);
+  driveDebounceTimers.set(timerKey, timer);
 }

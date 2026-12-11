@@ -5,6 +5,7 @@ import { PrintConfigToolbar } from '../common/PrintConfigToolbar';
 import { formatRupiah } from '../SummaryCards';
 import { MonthlyArchiveCards } from '../MonthlyArchiveCards';
 import { resolvePejabatForMonth } from '../../utils/pejabatHelper';
+import { useSchool } from '../../context/SchoolContext';
 import {
   FileText,
   Printer,
@@ -61,11 +62,13 @@ export const AtkLpjView: React.FC<AtkLpjViewProps> = ({
   onSelectMonth,
   activeMonthIndex
 }) => {
+  const { fiscalYear } = useSchool();
+  const activeYear = (metadata.tahunAnggaran || '').match(/(20\d{2})/)?.[1] || fiscalYear || '2026';
   const [judulLaporan, setJudulLaporan] = useState('LAPORAN PERTANGGUNGJAWABAN (LPJ) BELANJA ALAT TULIS KANTOR (ATK)');
   const [namaKegiatan, setNamaKegiatan] = useState('Pengadaan Perlengkapan Administrasi & Kegiatan Pembelajaran Siswa');
-  const [tanggalLaporan, setTanggalLaporan] = useState(metadata.bulanTahun ? `28 ${metadata.bulanTahun}` : '28 Februari 2026');
+  const [tanggalLaporan, setTanggalLaporan] = useState(metadata.bulanTahun ? `28 ${metadata.bulanTahun}` : `28 Februari ${activeYear}`);
   const [namaToko, setNamaToko] = useState('Toko Buku & ATK Barokah Jaya');
-  const [noNota, setNoNota] = useState('INV/ATK/2026/02-08');
+  const [noNota, setNoNota] = useState(`INV/ATK/${activeYear}/02-08`);
 
   // Update date when metadata.bulanTahun changes
   useEffect(() => {
@@ -295,7 +298,7 @@ export const AtkLpjView: React.FC<AtkLpjViewProps> = ({
             {judulLaporan}
           </h3>
           <p className="text-[11.5px] font-bold text-slate-700 uppercase">
-            SUMBER DANA: BANTUAN OPERASIONAL SATUAN PENDIDIKAN (BOSP) &bull; TAHUN ANGGARAN 2026
+            SUMBER DANA: BANTUAN OPERASIONAL SATUAN PENDIDIKAN (BOSP) &bull; TAHUN ANGGARAN {activeYear}
           </p>
           <p className="text-[10.5px] text-slate-500 font-mono">
             Kegiatan: {namaKegiatan} &bull; Periode: {metadata.bulanTahun}

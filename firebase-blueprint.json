@@ -175,6 +175,33 @@
         "updatedAt": { "type": "string" }
       },
       "required": ["id"]
+    },
+    "FiscalYearData": {
+      "title": "Fiscal Year Data",
+      "description": "Per-school isolated fiscal year BKU archives, active month, and year-scoped leadership metadata",
+      "type": "object",
+      "properties": {
+        "year": { "type": "string" },
+        "metadata": { "type": "object" },
+        "monthlyStore": { "type": "object" },
+        "activeMonthIndex": { "type": "number" },
+        "createdAt": { "type": "string" },
+        "lastUpdated": { "type": "string", "format": "date-time" }
+      },
+      "required": ["year"]
+    },
+    "YearModuleData": {
+      "title": "Fiscal Year SPJ Module Data",
+      "description": "Isolated per-year SPJ module data (logistik, perbaikan, eskul, kombel)",
+      "type": "object",
+      "properties": {
+        "year": { "type": "string" },
+        "months": { "type": "object" },
+        "records": { "type": "object" },
+        "masterSiswaEskul": { "type": "object" },
+        "updatedAt": { "type": "string" },
+        "lastUpdated": { "type": "string", "format": "date-time" }
+      }
     }
   },
   "firestore": {
@@ -189,6 +216,14 @@
     "/schools/{schoolId}/members/{uid}": {
       "schema": { "$ref": "#/entities/Member" },
       "description": "Stores role-based membership records for each school"
+    },
+    "/schools/{schoolId}/fiscalYears/{year}": {
+      "schema": { "$ref": "#/entities/FiscalYearData" },
+      "description": "Stores strictly isolated per-year BKU archives and year-scoped signatory metadata"
+    },
+    "/schools/{schoolId}/fiscalYears/{year}/modules/{moduleId}": {
+      "schema": { "$ref": "#/entities/YearModuleData" },
+      "description": "Stores strictly isolated per-year SPJ submodule data (logistik, perbaikan, eskul, kombel)"
     },
     "/allowed_users/{email}": {
       "schema": { "$ref": "#/entities/AllowedUser" },

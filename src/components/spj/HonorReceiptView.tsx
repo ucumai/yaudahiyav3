@@ -53,12 +53,13 @@ interface HonorItemRow {
   isUntaggedFallback?: boolean;
 }
 
-function getDefaultTanggalDokumen(bulanTahun?: string): string {
+function getDefaultTanggalDokumen(bulanTahun?: string, fallbackYear: string = '2026'): string {
   const raw = (bulanTahun || '').trim();
-  if (!raw) return '28 Februari 2026';
+  const safeFallback = /^20\d{2}$/.test(fallbackYear.trim()) ? fallbackYear.trim() : '2026';
+  if (!raw) return `28 Februari ${safeFallback}`;
   const lower = raw.toLowerCase();
   const yearMatch = raw.match(/\b(20\d{2})\b/);
-  const year = yearMatch ? Number(yearMatch[1]) : 2026;
+  const year = yearMatch ? Number(yearMatch[1]) : Number(safeFallback);
   const bulanMap: Array<[string, number, string]> = [
     ['januari', 31, 'Januari'],
     ['februari', year % 4 === 0 ? 29 : 28, 'Februari'],
@@ -88,20 +89,20 @@ export const HonorReceiptView: React.FC<HonorReceiptViewProps> = ({
   teachers,
   activeMonthIndex
 }) => {
-  const { schoolId } = useSchool();
+  const { schoolId, fiscalYear } = useSchool();
 
   const [judulKegiatan, setJudulKegiatan] = useState(
     'HONORARIUM JASA PELATIH EKSTRAKURIKULER, GURU & UPAH PERBAIKAN'
   );
   const [tanggalDokumen, setTanggalDokumen] = useState(() =>
-    getDefaultTanggalDokumen(metadata.bulanTahun)
+    getDefaultTanggalDokumen(metadata.bulanTahun, fiscalYear)
   );
   const [pphSetting, setPphSetting] = useState<'otomatis' | 'nol' | 'lima_persen'>('otomatis');
   const [categoryFilter, setCategoryFilter] = useState<'all' | HonorCategory>('all');
 
   useEffect(() => {
-    setTanggalDokumen(getDefaultTanggalDokumen(metadata.bulanTahun));
-  }, [metadata.bulanTahun]);
+    setTanggalDokumen(getDefaultTanggalDokumen(metadata.bulanTahun, fiscalYear));
+  }, [metadata.bulanTahun, fiscalYear]);
 
   const pejabat = useMemo(
     () => resolvePejabatForMonth(metadata, tanggalDokumen, activeMonthIndex),
@@ -109,27 +110,27 @@ export const HonorReceiptView: React.FC<HonorReceiptViewProps> = ({
   );
 
   const [perbaikanStore, setPerbaikanStore] = useState<Record<number, MonthPerbaikanData>>(() => {
-    const saved = readLS<Record<number, MonthPerbaikanData>>(schoolId, 'perbaikan_store_v2', {});
+    const saved = readLS<Record<number, MonthPerbaikanData>>(schoolId, 'perbaikan_store_v2', {}, fiscalYear);
     return saved && typeof saved === 'object' ? saved : {};
   });
 
   useEffect(() => {
     let mounted = true;
-    const saved = readLS<Record<number, MonthPerbaikanData>>(schoolId, 'perbaikan_store_v2', {});
+    const saved = readLS<Record<number, MonthPerbaikanData>>(schoolId, 'perbaikan_store_v2', {}, fiscalYear);
     if (saved && typeof saved === 'object' && Object.keys(saved).length > 0) {
       setPerbaikanStore(saved);
     }
-    fetchPerbaikanFromFirestore(schoolId)
+    fetchPerbaikanFromFirestore(schoolId, fiscalYear)
       .then((remote) => {
         if (!mounted || !remote || typeof remote !== 'object') return;
         setPerbaikanStore(remote);
-        writeLS(schoolId, 'perbaikan_store_v2', remote);
+        writeLS(schoolId, 'perbaikan_store_v2', remote, fiscalYear);
       })
       .catch(() => {});
     return () => {
       mounted = false;
     };
-  }, [schoolId]);
+  }, [schoolId, fiscalYear]);
 
   const tukangList = useMemo(
     () => extractTukangFromPerbaikanStore(perbaikanStore, activeMonthIndex),
@@ -593,7 +594,7 @@ export const HonorReceiptView: React.FC<HonorReceiptViewProps> = ({
           </h3>
           <p className="text-[11.5px] font-bold text-slate-700 uppercase">
             SUMBER DANA: BANTUAN OPERASIONAL SATUAN PENDIDIKAN (BOSP) &bull; TAHUN{' '}
-            {metadata.tahunAnggaran || '2026'}
+            {metadata.tahunAnggaran || fiscalYear}
           </p>
           <p className="text-[10px] text-slate-500 font-mono">
             {judulKegiatan} &bull; Periode {metadata.bulanTahun}

@@ -3,6 +3,7 @@ import { TransaksiBKU, SchoolMetadata } from '../../types';
 import { KopSuratResmi } from '../common/KopSuratResmi';
 import { formatRupiah } from '../SummaryCards';
 import { resolvePejabatForMonth } from '../../utils/pejabatHelper';
+import { useSchool } from '../../context/SchoolContext';
 import {
   FileSpreadsheet,
   Printer,
@@ -22,8 +23,10 @@ interface RekapSpjViewProps {
 }
 
 export const RekapSpjView: React.FC<RekapSpjViewProps> = ({ data, metadata, activeMonthIndex }) => {
+  const { fiscalYear } = useSchool();
+  const activeYear = (metadata.tahunAnggaran || '').match(/(20\d{2})/)?.[1] || fiscalYear || '2026';
   const [searchTerm, setSearchTerm] = useState('');
-  const [tanggalLaporan, setTanggalLaporan] = useState('28 Februari 2026');
+  const [tanggalLaporan, setTanggalLaporan] = useState(metadata.bulanTahun ? `28 ${metadata.bulanTahun}` : `28 Februari ${activeYear}`);
 
   const pejabat = useMemo(
     () => resolvePejabatForMonth(metadata, tanggalLaporan, activeMonthIndex),
@@ -74,7 +77,7 @@ export const RekapSpjView: React.FC<RekapSpjViewProps> = ({ data, metadata, acti
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Rekap_SPJ_BOSP_${metadata.namaSekolah.replace(/[^a-zA-Z0-9]/g, '_')}_2026.csv`;
+    a.download = `Rekap_SPJ_BOSP_${metadata.namaSekolah.replace(/[^a-zA-Z0-9]/g, '_')}_${activeYear}.csv`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

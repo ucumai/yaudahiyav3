@@ -43,7 +43,7 @@ export const TwelveMonthGrid: React.FC<TwelveMonthGridProps> = ({
   compact = false,
   className = ''
 }) => {
-  const { readOnly } = useSchool();
+  const { readOnly, fiscalYear } = useSchool();
   const [deleteConfirmMonth, setDeleteConfirmMonth] = useState<number | null>(null);
 
   // Hitung total bulan yang sudah terisi data
@@ -172,7 +172,7 @@ export const TwelveMonthGrid: React.FC<TwelveMonthGridProps> = ({
                   {filledMonthsCount} / 12 Terisi
                 </span>
                 <span className="text-[11px] text-slate-300 hidden md:inline">
-                  • Aktif: <strong className="text-emerald-300 font-bold">{MONTH_NAMES_ID[activeMonthIndex - 1]} 2026</strong>
+                  • Aktif: <strong className="text-emerald-300 font-bold">{MONTH_NAMES_ID[activeMonthIndex - 1]} {fiscalYear}</strong>
                 </span>
               </div>
             </div>

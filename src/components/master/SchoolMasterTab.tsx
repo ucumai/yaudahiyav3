@@ -38,7 +38,7 @@ export const SchoolMasterTab: React.FC<SchoolMasterTabProps> = ({
   onResetDefault,
   onOpenExcelModal
 }) => {
-  const { readOnly } = useSchool();
+  const { readOnly, fiscalYear } = useSchool();
   const [formData, setFormData] = useState<SchoolMetadata>(() => syncPrimaryPejabatFields(metadata));
   const [isSaved, setIsSaved] = useState(false);
 
@@ -263,7 +263,12 @@ export const SchoolMasterTab: React.FC<SchoolMasterTabProps> = ({
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Tahun Anggaran / Periode BOSP</label>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Tahun Anggaran / Periode BOSP
+                  <span className="ml-1.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    TA {fiscalYear}
+                  </span>
+                </label>
                 <input
                   type="text"
                   value={formData.tahunAnggaran || formData.bulanTahun}
@@ -272,7 +277,7 @@ export const SchoolMasterTab: React.FC<SchoolMasterTabProps> = ({
                     handleChange('bulanTahun', e.target.value);
                   }}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                  placeholder="TAHUN ANGGARAN 2026"
+                  placeholder={`TAHUN ANGGARAN ${fiscalYear}`}
                 />
               </div>
 
@@ -292,7 +297,7 @@ export const SchoolMasterTab: React.FC<SchoolMasterTabProps> = ({
 
         {/* Card 2: Pejabat Penandatangan Resmi (Multi-Periode per Tahun Anggaran) */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
             <div className="flex items-center gap-2">
               <UserCheck className="w-4 h-4 text-emerald-600 shrink-0" />
               <div>
@@ -304,6 +309,10 @@ export const SchoolMasterTab: React.FC<SchoolMasterTabProps> = ({
                 </p>
               </div>
             </div>
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold">
+              <CalendarRange className="w-3.5 h-3.5" />
+              Khusus TA {fiscalYear}
+            </span>
           </div>
 
           <div className="space-y-4 text-xs">

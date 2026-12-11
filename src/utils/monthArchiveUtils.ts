@@ -40,15 +40,18 @@ export function getMonthIndexFromName(monthNameOrStr: string): number {
 export function detectMonthYearFromData(
   data: TransaksiBKU[],
   fallbackBulanTahun?: string,
-  fileName?: string
+  fileName?: string,
+  fallbackYear: string = '2026'
 ): { bulanTahun: string; bulan: string; tahun: string; monthIndex: number } {
+  const safeFallbackYear = /^20\d{2}$/.test((fallbackYear || '').trim()) ? fallbackYear.trim() : '2026';
+
   // 1. Coba dari fallbackBulanTahun jika ada dan eksplisit
   if (fallbackBulanTahun && fallbackBulanTahun.trim() && !/default/i.test(fallbackBulanTahun)) {
     const clean = fallbackBulanTahun.trim();
     for (let i = 0; i < MONTH_NAMES_ID.length; i++) {
       if (new RegExp(MONTH_NAMES_ID[i], 'i').test(clean)) {
         const yearMatch = clean.match(/\b(20\d{2})\b/);
-        const year = yearMatch ? yearMatch[1] : '2026';
+        const year = yearMatch ? yearMatch[1] : safeFallbackYear;
         return {
           bulanTahun: `${MONTH_NAMES_ID[i]} ${year}`,
           bulan: MONTH_NAMES_ID[i],
@@ -64,7 +67,7 @@ export function detectMonthYearFromData(
     for (let i = 0; i < MONTH_NAMES_ID.length; i++) {
       if (new RegExp(MONTH_NAMES_ID[i], 'i').test(fileName)) {
         const yearMatch = fileName.match(/\b(20\d{2})\b/);
-        const year = yearMatch ? yearMatch[1] : '2026';
+        const year = yearMatch ? yearMatch[1] : safeFallbackYear;
         return {
           bulanTahun: `${MONTH_NAMES_ID[i]} ${year}`,
           bulan: MONTH_NAMES_ID[i],
@@ -78,7 +81,7 @@ export function detectMonthYearFromData(
   // 3. Analisis tanggal di dalam list data transaksi
   if (data && data.length > 0) {
     const monthFreq: Record<number, number> = {};
-    let dominantYear = '2026';
+    let dominantYear = safeFallbackYear;
 
     for (const tx of data) {
       if (!tx.tanggal) continue;
@@ -122,9 +125,9 @@ export function detectMonthYearFromData(
   }
 
   return {
-    bulanTahun: 'Februari 2026',
+    bulanTahun: `Februari ${safeFallbackYear}`,
     bulan: 'Februari',
-    tahun: '2026',
+    tahun: safeFallbackYear,
     monthIndex: 2
   };
 }
@@ -217,12 +220,14 @@ export function createMonthlyArchive(
     rkasFileName?: string;
     id?: string;
     rkasItems?: RKASItem[];
+    fallbackYear?: string;
   }
 ): MonthlyArchive {
   const { bulanTahun, bulan, tahun } = detectMonthYearFromData(
     data,
     options?.customBulanTahun || metadata.bulanTahun,
-    options?.bkuFileName
+    options?.bkuFileName,
+    options?.fallbackYear || metadata.tahunAnggaran
   );
 
   const totalPenerimaan = data

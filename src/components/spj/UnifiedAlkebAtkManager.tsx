@@ -176,7 +176,7 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
   activeMonthIndex,
   onSelectMonthIndex
 }) => {
-  const { schoolId, readOnly } = useSchool();
+  const { schoolId, readOnly, fiscalYear } = useSchool();
   const [activeSubTab, setActiveSubTab] = useState<'kelola' | 'dokumen-guru' | 'opname' | 'lpj-atk' | 'lpj-alkeb'>(initialSubTab);
   
   // Inner Sub-Mode di dalam Tab 1 (Kelola Barang vs Kelola Tag Personel)
@@ -223,9 +223,9 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
   // 1. Month Key & School Id
   const currentMonthIndex = typeof activeMonthIndex === 'number' ? activeMonthIndex : 2;
 
-  // Monthly Logistics & Distribution Store (Persisted locally per-school and to Firestore database)
+  // Monthly Logistics & Distribution Store (Persisted locally per-school & fiscalYear and to Firestore database)
   const [monthlyLogistikStore, setMonthlyLogistikStore] = useState<Record<number, MonthLogistikData>>(() => {
-    const saved = readLS<Record<number, MonthLogistikData>>(schoolId, 'monthly_logistik_store', {});
+    const saved = readLS<Record<number, MonthLogistikData>>(schoolId, 'monthly_logistik_store', {}, fiscalYear);
     return saved && typeof saved === 'object' ? saved : {};
   });
 
@@ -238,7 +238,7 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
     if (monthlyLogistikStore[currentMonthIndex]?.printSettings) {
       return monthlyLogistikStore[currentMonthIndex].printSettings!;
     }
-    return readLS<PrintPreviewSettings>(schoolId, 'print_preview_settings', DEFAULT_PRINT_SETTINGS);
+    return readLS<PrintPreviewSettings>(schoolId, 'print_preview_settings', DEFAULT_PRINT_SETTINGS, fiscalYear);
   });
 
   // 2. Dokumen Logistik Config
@@ -246,15 +246,15 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
     if (monthlyLogistikStore[currentMonthIndex]?.config) {
       return monthlyLogistikStore[currentMonthIndex].config!;
     }
-    const saved = readLS<DokumenLogistikConfig | null>(schoolId, 'logistik_config', null);
+    const saved = readLS<DokumenLogistikConfig | null>(schoolId, 'logistik_config', null, fiscalYear);
     if (saved) {
       return saved;
     }
     return {
       noMintaStart: 174,
-      tglMinta: 'Jumat, 10 April 2026',
-      tglVerif: 'Sabtu, 11 April 2026',
-      tglBA: '2026-04-13',
+      tglMinta: `Jumat, 10 April ${fiscalYear}`,
+      tglVerif: `Sabtu, 11 April ${fiscalYear}`,
+      tglBA: `${fiscalYear}-04-13`,
       namaVerifikator: 'Drs. H. Mulyadi Kartasasmita',
       nipVerifikator: '197108151996031002',
       jabatanVerifikator: 'Ketua Tim PBJ / Verifikator',
@@ -267,9 +267,9 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
 
   useEffect(() => {
     if (!readOnly) {
-      writeLS(schoolId, 'logistik_config', config);
+      writeLS(schoolId, 'logistik_config', config, fiscalYear);
     }
-  }, [config, schoolId, readOnly]);
+  }, [config, schoolId, fiscalYear, readOnly]);
 
   // Daftar Referensi Pejabat untuk Dropdown: Diambil dari Database Master Guru + Bendahara
   const pejabatOptions = useMemo(() => {
@@ -576,14 +576,14 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
       return;
     }
 
-    writeLS(schoolId, 'monthly_logistik_store', newStore);
-    removeLS(schoolId, 'managed_barang_list');
+    writeLS(schoolId, 'monthly_logistik_store', newStore, fiscalYear);
+    removeLS(schoolId, 'managed_barang_list', fiscalYear);
 
-    // Simpan ke Firestore (granular hanya untuk bulan aktif)
+    // Simpan ke Firestore (granular hanya untuk bulan aktif pada tahun anggaran aktif)
     if (immediateCloudSave) {
       try {
         setCloudSyncStatus('syncing');
-        await saveLogistikMonthToFirestore(schoolId, activeMonth, updatedMonthData);
+        await saveLogistikMonthToFirestore(schoolId, activeMonth, updatedMonthData, undefined, fiscalYear);
         setCloudSyncStatus('synced');
         setLastSyncedAt(new Date().toLocaleTimeString('id-ID'));
       } catch (err) {
@@ -599,7 +599,7 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
       debounceSaveLogistikMonthToFirestore(schoolId, activeMonth, updatedMonthData, (st) => {
         setCloudSyncStatus(st);
         if (st === 'synced') setLastSyncedAt(new Date().toLocaleTimeString('id-ID'));
-      });
+      }, fiscalYear);
     }
   };
 
@@ -629,7 +629,7 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
       Object.keys(cloudData).forEach((mKey) => {
         const numKey = Number(mKey);
         if (!Number.isFinite(numKey)) return;
-        if (hasPendingSaveChannel(schoolId, `logistik_m${numKey}`)) return;
+        if (hasPendingSaveChannel(schoolId, `logistik_m${numKey}`, fiscalYear)) return;
 
         const remoteMonth = cloudData[numKey];
         if (!remoteMonth) return;
@@ -654,7 +654,7 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
       if (anyChanged) {
         monthlyStoreRef.current = merged;
         setMonthlyLogistikStore(merged);
-        writeLS(schoolId, 'monthly_logistik_store', merged);
+        writeLS(schoolId, 'monthly_logistik_store', merged, fiscalYear);
 
         if (activeMonthChanged) {
           const activeCloudMonth = merged[activeMonth];
@@ -676,7 +676,7 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
       }
     };
 
-    fetchLogistikFromFirestore(schoolId)
+    fetchLogistikFromFirestore(schoolId, fiscalYear)
       .then((cloudData) => {
         if (!isMounted) return;
         if (cloudData) {
@@ -704,14 +704,15 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
       },
       (st) => {
         if (isMounted) setCloudSyncStatus(st);
-      }
+      },
+      fiscalYear
     );
 
     return () => {
       isMounted = false;
       unsubscribe();
     };
-  }, [schoolId]);
+  }, [schoolId, fiscalYear]);
 
   // Efek Perpindahan Bulan: Menjamin data distribusi bulan sebelumnya tersimpan hanya jika memang berubah,
   // dan memuat data distribusi bulan baru tanpa menimpa data anggota tim lain.
@@ -740,7 +741,7 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
               printSettings: printSettingsRef.current || null
             });
 
-        if (prevContentChanged || hasPendingSaveChannel(schoolId, `logistik_m${prevMonth}`)) {
+        if (prevContentChanged || hasPendingSaveChannel(schoolId, `logistik_m${prevMonth}`, fiscalYear)) {
           const prevData: MonthLogistikData = {
             monthIndex: prevMonth,
             barangList: barangListRef.current,
@@ -755,9 +756,9 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
           };
           monthlyStoreRef.current = updatedStore;
           setMonthlyLogistikStore(updatedStore);
-          writeLS(schoolId, 'monthly_logistik_store', updatedStore);
+          writeLS(schoolId, 'monthly_logistik_store', updatedStore, fiscalYear);
 
-          saveLogistikMonthToFirestore(schoolId, prevMonth, prevData).catch((e) =>
+          saveLogistikMonthToFirestore(schoolId, prevMonth, prevData, undefined, fiscalYear).catch((e) =>
             console.warn('Sync prev month failed:', e)
           );
         }
@@ -766,7 +767,7 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
       // 2. Muat data bulan yang baru dipilih dari updatedStore atau LocalStorage
       let targetMonthData = updatedStore[currentMonthIndex];
       if (!targetMonthData) {
-        const parsed = readLS<Record<number, MonthLogistikData>>(schoolId, 'monthly_logistik_store', {});
+        const parsed = readLS<Record<number, MonthLogistikData>>(schoolId, 'monthly_logistik_store', {}, fiscalYear);
         if (parsed && parsed[currentMonthIndex]) {
           targetMonthData = parsed[currentMonthIndex];
         }
@@ -814,8 +815,8 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
           };
           monthlyStoreRef.current = storeWithNew;
           setMonthlyLogistikStore(storeWithNew);
-          writeLS(schoolId, 'monthly_logistik_store', storeWithNew);
-          saveLogistikMonthToFirestore(schoolId, currentMonthIndex, newMonthData).catch((e) =>
+          writeLS(schoolId, 'monthly_logistik_store', storeWithNew, fiscalYear);
+          saveLogistikMonthToFirestore(schoolId, currentMonthIndex, newMonthData, undefined, fiscalYear).catch((e) =>
             console.warn('Save initial new month failed:', e)
           );
         }
@@ -913,7 +914,7 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
       [currentMonthIndex]: currentMonthData
     };
     try {
-      await saveLogistikMonthToFirestore(schoolId, currentMonthIndex, currentMonthData);
+      await saveLogistikMonthToFirestore(schoolId, currentMonthIndex, currentMonthData, undefined, fiscalYear);
       monthlyStoreRef.current = currentStore;
       setMonthlyLogistikStore(currentStore);
       setCloudSyncStatus('synced');
@@ -937,7 +938,7 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
     };
     setPrintSettings(updated);
     if (!readOnly) {
-      writeLS(schoolId, 'print_preview_settings', updated);
+      writeLS(schoolId, 'print_preview_settings', updated, fiscalYear);
       persistLogistikState(barangList, config, updated);
     }
   };
@@ -1214,7 +1215,7 @@ export const UnifiedAlkebAtkManager: React.FC<UnifiedAlkebAtkManagerProps> = ({
       hargaSatuan: Number(newItemForm.hargaSatuan) || 0,
       kodeRekening: newItemForm.kodeRekening || '5.1.02.01.01.0024',
       kodeKegiatan: newItemForm.kategori === 'ATK' ? '06.05.08.' : '06.05.09.',
-      tanggalBelanja: '01-03-2026',
+      tanggalBelanja: `01-${String(currentMonthIndex).padStart(2, '0')}-${fiscalYear}`,
       targetTags: newItemForm.targetTags || ['GURU_KELAS'],
       faktorKonversi: defaultKonv.faktor,
       satuanDistribusi: defaultKonv.satuanDistribusi,

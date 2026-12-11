@@ -3,6 +3,7 @@ import { TransaksiBKU, SchoolMetadata } from '../types';
 import { SingleKwitansi, PaperSize, DensityMode } from './SingleKwitansi';
 import { formatRupiah } from './SummaryCards';
 import { resolvePejabatForMonth, MONTH_NAMES_ID } from '../utils/pejabatHelper';
+import { useSchool } from '../context/SchoolContext';
 import {
   Printer,
   Receipt,
@@ -47,8 +48,12 @@ export const KwitansiManager: React.FC<KwitansiManagerProps> = ({
   const [densityMode, setDensityMode] = useState<DensityMode>('auto');
 
   // Custom metadata overrides for Kwitansi
+  const { fiscalYear } = useSchool();
+  const activeYear = (metadata.tahunAnggaran || '').match(/(20\d{2})/)?.[1] || fiscalYear || '2026';
   const [customKota, setCustomKota] = useState<string>('Bogor');
-  const [customTanggal, setCustomTanggal] = useState<string>('06 Februari 2026');
+  const [customTanggal, setCustomTanggal] = useState<string>(
+    metadata.bulanTahun ? `06 ${metadata.bulanTahun}` : `06 Februari ${activeYear}`
+  );
 
   // Dynamically update @page print rules for A4 vs F4
   useEffect(() => {

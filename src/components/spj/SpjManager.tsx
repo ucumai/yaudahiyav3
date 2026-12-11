@@ -9,6 +9,7 @@ import { HonorReceiptView } from './HonorReceiptView';
 import { RekapSpjView } from './RekapSpjView';
 import { PerbaikanSaprasView } from './PerbaikanSaprasView';
 import { formatRupiah } from '../SummaryCards';
+import { useSchool } from '../../context/SchoolContext';
 import {
   FileText,
   Trophy,
@@ -188,7 +189,7 @@ export const SpjManager: React.FC<SpjManagerProps> = ({
               Total 7 Format Dokumen Resmi
             </span>
             <span className="bg-slate-800/80 px-2.5 py-1 rounded-lg border border-slate-700">
-              Standar Permendikbudristek &amp; BOSP 2026
+              Standar Permendikbudristek &amp; BOSP {useSchool().fiscalYear}
             </span>
           </div>
         </div>

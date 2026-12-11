@@ -20,6 +20,7 @@ import { CloudSyncStatus } from '../lib/firebaseSync';
 import { User } from 'firebase/auth';
 import { GoogleDriveFileInfo, DriveRealtimeStatus } from '../lib/googleDriveSync';
 import { SchoolSwitcher } from './school/SchoolSwitcher';
+import { FiscalYearSwitcher } from './school/FiscalYearSwitcher';
 
 interface HeaderProps {
   metadata: SchoolMetadata;
@@ -58,6 +59,11 @@ interface HeaderProps {
   isSuperAdmin?: boolean;
   onOpenUserManagement?: () => void;
   onRequestLogout: () => void;
+  fiscalYear: string;
+  availableYears: string[];
+  onSelectFiscalYear: (year: string) => void;
+  onOpenAddFiscalYear: () => void;
+  readOnly?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -89,7 +95,12 @@ export const Header: React.FC<HeaderProps> = ({
   canCreateSchool = true,
   isSuperAdmin = false,
   onOpenUserManagement,
-  onRequestLogout
+  onRequestLogout,
+  fiscalYear,
+  availableYears,
+  onSelectFiscalYear,
+  onOpenAddFiscalYear,
+  readOnly = false
 }) => {
   const getTabTitle = () => {
     switch (activeTab) {
@@ -174,6 +185,15 @@ export const Header: React.FC<HeaderProps> = ({
                   variant="header"
                 />
 
+                <FiscalYearSwitcher
+                  activeYear={fiscalYear}
+                  availableYears={availableYears}
+                  onSelectYear={onSelectFiscalYear}
+                  onOpenAddYear={onOpenAddFiscalYear}
+                  readOnly={readOnly}
+                  variant="header"
+                />
+
                 <span className="flex items-center gap-1 font-semibold text-emerald-300 bg-emerald-950/70 border border-emerald-700/80 px-2.5 py-1 rounded-lg">
                   <Building2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                   <span className="truncate max-w-[220px] sm:max-w-[280px]">
@@ -182,7 +202,7 @@ export const Header: React.FC<HeaderProps> = ({
                 </span>
                 <span className="flex items-center gap-1 bg-slate-800 border border-slate-700 px-2 py-1 rounded-lg text-slate-300 font-mono">
                   <Calendar className="w-3.5 h-3.5 text-blue-400" />
-                  {metadata.bulanTahun || 'Periode Berjalan'}
+                  {metadata.bulanTahun || `Periode ${fiscalYear}`}
                 </span>
                 <span className="bg-amber-950/50 text-amber-300 border border-amber-800/80 px-2 py-1 rounded-lg font-mono text-[11px]">
                   {metadata.sumberDana}

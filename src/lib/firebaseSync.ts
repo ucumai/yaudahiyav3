@@ -1,6 +1,10 @@
 import {
   doc,
   getDoc,
+  getDocs,
+  collection,
+  query,
+  limit,
   setDoc,
   updateDoc,
   deleteField,
@@ -12,31 +16,54 @@ import {
 import { db } from './firebase';
 import {
   SchoolMetadata,
+  YearScopedMetadata,
   MasterGuru,
   MasterSiswa,
   MasterEskul,
-  TransaksiBKU,
   MonthlyArchive,
   MonthLogistikData,
   MonthPerbaikanData,
   MonthEskulRecord,
   EskulAnggota
 } from '../types';
+import {
+  DEFAULT_FISCAL_YEAR,
+  extractSharedSchoolMetadata,
+  extractYearScopedMetadata,
+  extractYearString,
+  normalizeYearList,
+  readLS
+} from './schoolStorage';
 
 export type CloudSyncStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'error' | 'quota_exceeded';
 
 let isQuotaExceededGlobal = false;
 
-// Hash terakhir per sekolah (dan channel metadata) untuk deduplikasi write
+// Hash terakhir per sekolah/tahun/channel untuk deduplikasi write
 const lastSavedHashes = new Map<string, string>();
 
-// Peta timer & payload tertunda per (schoolId + channel) agar perpindahan sekolah tidak membatalkan/menukar target
+// Cache legacy year per schoolId untuk mencegah kebocoran data lama ke tahun anggaran baru
+const legacyYearCache = new Map<string, string>();
+
+// Peta timer & payload tertunda per (schoolId + fiscalYear + channel)
 interface PendingSaveEntry {
   schoolId: string;
+  fiscalYear?: string;
   timer: ReturnType<typeof setTimeout>;
   flush: () => Promise<void>;
 }
 const pendingSaves = new Map<string, PendingSaveEntry>();
+
+function makeSyncKey(schoolDocId: string, channel: string, fiscalYear?: string): string {
+  if (fiscalYear && /^20\d{2}$/.test(fiscalYear.trim())) {
+    return `${schoolDocId}:y${fiscalYear.trim()}:${channel}`;
+  }
+  return `${schoolDocId}:${channel}`;
+}
+
+export function isValidFiscalYear(year?: string | null): year is string {
+  return typeof year === 'string' && /^20\d{2}$/.test(year.trim());
+}
 
 /**
  * Validasi ID dokumen sekolah sebelum membaca/menulis ke Firestore.
@@ -57,18 +84,20 @@ function rejectInvalidSchoolId(fnName: string, schoolId: unknown): false {
 }
 
 /**
- * Mengirimkan seluruh tulisan tertunda (debounced) milik schoolId tertentu secara langsung.
- * Dipanggil pada cleanup unmount SchoolWorkspace agar tulisan tertunda tetap terkirim ke sekolah yang benar.
+ * Mengirimkan seluruh tulisan tertunda (debounced) milik schoolId (dan opsional fiscalYear) secara langsung.
+ * Dipanggil sebelum berpindah sekolah atau berpindah tahun anggaran.
  */
-export async function flushPendingSaves(schoolId: string): Promise<void> {
+export async function flushPendingSaves(schoolId: string, fiscalYear?: string): Promise<void> {
   if (!isValidSchoolId(schoolId)) return;
 
   const entriesToFlush: PendingSaveEntry[] = [];
   for (const [key, entry] of pendingSaves.entries()) {
     if (entry.schoolId === schoolId) {
-      clearTimeout(entry.timer);
-      pendingSaves.delete(key);
-      entriesToFlush.push(entry);
+      if (!fiscalYear || !entry.fiscalYear || entry.fiscalYear === fiscalYear) {
+        clearTimeout(entry.timer);
+        pendingSaves.delete(key);
+        entriesToFlush.push(entry);
+      }
     }
   }
 
@@ -86,22 +115,26 @@ export async function flushPendingSaves(schoolId: string): Promise<void> {
 }
 
 /**
- * Mengecek apakah masih ada tulisan tertunda (debounced) untuk sekolah tertentu.
+ * Mengecek apakah masih ada tulisan tertunda (debounced) untuk sekolah (dan tahun) tertentu.
  */
-export function hasPendingSaves(schoolId?: string): boolean {
+export function hasPendingSaves(schoolId?: string, fiscalYear?: string): boolean {
   if (!schoolId) return pendingSaves.size > 0;
   for (const entry of pendingSaves.values()) {
-    if (entry.schoolId === schoolId) return true;
+    if (entry.schoolId === schoolId) {
+      if (!fiscalYear || !entry.fiscalYear || entry.fiscalYear === fiscalYear) {
+        return true;
+      }
+    }
   }
   return false;
 }
 
 /**
- * Mengecek apakah channel tertentu pada sekolah aktif sedang menunggu debounce save.
+ * Mengecek apakah channel tertentu pada sekolah & tahun aktif sedang menunggu debounce save.
  */
-export function hasPendingSaveChannel(schoolId: string, channel: string): boolean {
+export function hasPendingSaveChannel(schoolId: string, channel: string, fiscalYear?: string): boolean {
   if (!schoolId || !channel) return false;
-  return pendingSaves.has(`${schoolId}:${channel}`);
+  return pendingSaves.has(makeSyncKey(schoolId, channel, fiscalYear));
 }
 
 /**
@@ -116,18 +149,27 @@ export function computeSyncHash(val: unknown): string {
   }
 }
 
-export function markSchoolFieldSynced(schoolDocId: string, channel: string, value: unknown): void {
+export function markSchoolFieldSynced(
+  schoolDocId: string,
+  channel: string,
+  value: unknown,
+  fiscalYear?: string
+): void {
   if (!isValidSchoolId(schoolDocId)) return;
-  lastSavedHashes.set(`${schoolDocId}:${channel}`, computeSyncHash(value));
+  lastSavedHashes.set(makeSyncKey(schoolDocId, channel, fiscalYear), computeSyncHash(value));
 }
 
 export function markMonthSynced(
   schoolDocId: string,
   monthIndex: number,
-  archive: MonthlyArchive | null | undefined
+  archive: MonthlyArchive | null | undefined,
+  fiscalYear?: string
 ): void {
   if (!isValidSchoolId(schoolDocId)) return;
-  lastSavedHashes.set(`${schoolDocId}:month:${monthIndex}`, computeSyncHash(archive ?? null));
+  lastSavedHashes.set(
+    makeSyncKey(schoolDocId, `month:${monthIndex}`, fiscalYear),
+    computeSyncHash(archive ?? null)
+  );
 }
 
 function isDocNotFoundError(err: any): boolean {
@@ -156,9 +198,39 @@ async function upsertSchoolFields(
   }
 }
 
+async function upsertFiscalYearFields(
+  schoolDocId: string,
+  fiscalYear: string,
+  fields: Record<string, any>
+): Promise<void> {
+  const docRef = doc(db, 'schools', schoolDocId, 'fiscalYears', fiscalYear);
+  const cleanFields = sanitizeForFirestore({
+    year: fiscalYear,
+    ...fields,
+    lastUpdated: serverTimestamp()
+  });
+  try {
+    await updateDoc(docRef, cleanFields);
+  } catch (err: any) {
+    if (isDocNotFoundError(err)) {
+      await setDoc(
+        docRef,
+        sanitizeForFirestore({
+          year: fiscalYear,
+          createdAt: new Date().toISOString(),
+          ...cleanFields
+        }),
+        { merge: true }
+      );
+    } else {
+      throw err;
+    }
+  }
+}
+
 async function upsertMapEntry(
   docRef: DocumentReference,
-  schoolDocId: string,
+  baseDocMeta: Record<string, any>,
   mapField: string,
   entryKey: string,
   cleanValue: unknown,
@@ -181,7 +253,7 @@ async function upsertMapEntry(
       await setDoc(
         docRef,
         sanitizeForFirestore({
-          id: schoolDocId,
+          ...baseDocMeta,
           [mapField]: { [String(entryKey)]: cleanValue },
           updatedAt: nowIso,
           lastUpdated: serverTimestamp()
@@ -192,6 +264,25 @@ async function upsertMapEntry(
       throw err;
     }
   }
+}
+
+function getModuleDocRef(
+  schoolDocId: string,
+  moduleId: 'logistik' | 'perbaikan' | 'eskul' | 'kombel',
+  fiscalYear?: string
+): DocumentReference {
+  if (isValidFiscalYear(fiscalYear)) {
+    return doc(db, 'schools', schoolDocId, 'fiscalYears', fiscalYear.trim(), 'modules', moduleId);
+  }
+  const legacyCollection =
+    moduleId === 'logistik'
+      ? 'logistik_data'
+      : moduleId === 'perbaikan'
+      ? 'perbaikan_data'
+      : moduleId === 'eskul'
+      ? 'eskul_data'
+      : 'kombel_data';
+  return doc(db, legacyCollection, schoolDocId);
 }
 
 export function isQuotaError(err: any): boolean {
@@ -228,10 +319,15 @@ export function isOfflineError(err: any): boolean {
 }
 
 export interface SchoolCloudData {
+  id?: string;
+  ownerUid?: string;
   metadata?: Partial<SchoolMetadata>;
   teachers?: MasterGuru[];
   students?: MasterSiswa[];
   eskulList?: MasterEskul[];
+  availableYears?: string[];
+  legacyYear?: string;
+  defaultYear?: string;
   monthlyStore?: Record<number, MonthlyArchive | null>;
   activeMonthIndex?: number;
   logistikStore?: Record<number, MonthLogistikData>;
@@ -239,6 +335,63 @@ export interface SchoolCloudData {
   eskulStore?: Record<string, MonthEskulRecord>;
   masterSiswaEskul?: Record<string, EskulAnggota[]>;
   lastUpdated?: any;
+}
+
+export interface FiscalYearCloudData {
+  year: string;
+  metadata?: YearScopedMetadata;
+  monthlyStore?: Record<number, MonthlyArchive | null>;
+  activeMonthIndex?: number;
+  createdAt?: string;
+  lastUpdated?: any;
+}
+
+export function inferLegacyYearFromSchoolData(schoolData?: Partial<SchoolCloudData> | null): string {
+  if (!schoolData) return DEFAULT_FISCAL_YEAR;
+  if (schoolData.legacyYear && /^20\d{2}$/.test(schoolData.legacyYear)) {
+    return schoolData.legacyYear;
+  }
+  if (schoolData.metadata?.tahunAnggaran) {
+    const y = extractYearString(schoolData.metadata.tahunAnggaran, '');
+    if (y) return y;
+  }
+  if (schoolData.metadata?.bulanTahun) {
+    const y = extractYearString(schoolData.metadata.bulanTahun, '');
+    if (y) return y;
+  }
+  if (schoolData.monthlyStore && typeof schoolData.monthlyStore === 'object') {
+    for (const arc of Object.values(schoolData.monthlyStore)) {
+      if (arc && (arc.tahun || arc.bulanTahun)) {
+        const y = extractYearString(arc.tahun || arc.bulanTahun, '');
+        if (y) return y;
+      }
+    }
+  }
+  return DEFAULT_FISCAL_YEAR;
+}
+
+async function resolveLegacyYear(schoolDocId: string): Promise<string> {
+  const cached = legacyYearCache.get(schoolDocId);
+  if (cached) return cached;
+
+  const lsMigrated = readLS<string | null>(schoolDocId, 'year_migrated_v1', null);
+  if (lsMigrated && /^20\d{2}$/.test(lsMigrated)) {
+    legacyYearCache.set(schoolDocId, lsMigrated);
+    return lsMigrated;
+  }
+
+  try {
+    const snap = await getDoc(doc(db, 'schools', schoolDocId));
+    if (snap.exists()) {
+      const inferred = inferLegacyYearFromSchoolData(snap.data() as SchoolCloudData);
+      legacyYearCache.set(schoolDocId, inferred);
+      return inferred;
+    }
+  } catch {
+    // ignore offline
+  }
+
+  return DEFAULT_FISCAL_YEAR;
 }
 
 /**
@@ -255,8 +408,7 @@ export function getSchoolDocId(npsn?: string): string {
 
 /**
  * Membersihkan objek secara rekursif sebelum dikirim ke Firebase Firestore.
- * Menghapus semua properti bernilai `undefined` dan mengonversi `undefined` dalam array menjadi `null`,
- * guna mencegah error fatal Firestore: "Function setDoc() called with invalid data. Unsupported field value: undefined".
+ * Menghapus semua properti bernilai `undefined` dan mengonversi `undefined` dalam array menjadi `null`.
  */
 export function sanitizeForFirestore<T>(val: T): T {
   if (val === undefined) {
@@ -268,7 +420,6 @@ export function sanitizeForFirestore<T>(val: T): T {
   if (val instanceof Date) {
     return val;
   }
-  // Biarkan objek sentinal Firestore (misalnya serverTimestamp)
   if (
     typeof (val as any).isEqual === 'function' ||
     (val as any)?._methodName !== undefined ||
@@ -305,11 +456,481 @@ function handleSchoolWriteError(err: any, onStatusChange?: (status: CloudSyncSta
   }
 }
 
+// ==========================================
+// FISCAL YEAR SUBCOLLECTION OPERATIONS
+// ==========================================
+
+export async function fetchAvailableFiscalYearsFromCloud(schoolDocId: string): Promise<{
+  availableYears: string[];
+  legacyYear: string;
+  defaultYear: string;
+  schoolData: SchoolCloudData | null;
+}> {
+  if (!isValidSchoolId(schoolDocId)) {
+    return {
+      availableYears: normalizeYearList([DEFAULT_FISCAL_YEAR]),
+      legacyYear: DEFAULT_FISCAL_YEAR,
+      defaultYear: DEFAULT_FISCAL_YEAR,
+      schoolData: null
+    };
+  }
+
+  let schoolData: SchoolCloudData | null = null;
+  const subYears: string[] = [];
+
+  try {
+    const [schoolSnap, fySnap] = await Promise.all([
+      getDoc(doc(db, 'schools', schoolDocId)),
+      getDocs(query(collection(db, 'schools', schoolDocId, 'fiscalYears'), limit(20)))
+    ]);
+
+    if (schoolSnap.exists()) {
+      schoolData = schoolSnap.data() as SchoolCloudData;
+    }
+    fySnap.docs.forEach((d) => {
+      if (isValidFiscalYear(d.id)) {
+        subYears.push(d.id);
+      }
+    });
+  } catch (err: any) {
+    if (!isOfflineError(err) && err?.code !== 'permission-denied') {
+      console.warn('Gagal mengambil daftar tahun anggaran dari cloud:', err);
+    }
+  }
+
+  const legacyYear = inferLegacyYearFromSchoolData(schoolData);
+  legacyYearCache.set(schoolDocId, legacyYear);
+
+  const combined = normalizeYearList(
+    [
+      ...(Array.isArray(schoolData?.availableYears) ? schoolData!.availableYears! : []),
+      ...subYears,
+      legacyYear
+    ],
+    legacyYear
+  );
+
+  const defaultYear =
+    schoolData?.defaultYear && isValidFiscalYear(schoolData.defaultYear)
+      ? schoolData.defaultYear
+      : legacyYear;
+
+  return {
+    availableYears: combined,
+    legacyYear,
+    defaultYear,
+    schoolData
+  };
+}
+
+export async function fetchFiscalYearDataFromCloud(
+  schoolDocId: string,
+  fiscalYear: string
+): Promise<{
+  yearData: FiscalYearCloudData;
+  isFromLegacy: boolean;
+  schoolData: SchoolCloudData | null;
+  legacyYear: string;
+} | null> {
+  if (!isValidSchoolId(schoolDocId) || !isValidFiscalYear(fiscalYear)) {
+    return null;
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return null;
+  }
+
+  try {
+    const [schoolSnap, fySnap] = await Promise.all([
+      getDoc(doc(db, 'schools', schoolDocId)),
+      getDoc(doc(db, 'schools', schoolDocId, 'fiscalYears', fiscalYear))
+    ]);
+
+    const schoolData = schoolSnap.exists() ? (schoolSnap.data() as SchoolCloudData) : null;
+    const legacyYear = inferLegacyYearFromSchoolData(schoolData);
+    legacyYearCache.set(schoolDocId, legacyYear);
+
+    if (fySnap.exists()) {
+      const fyData = fySnap.data() as FiscalYearCloudData;
+      return {
+        yearData: {
+          year: fiscalYear,
+          metadata: fyData.metadata || { tahunAnggaran: fiscalYear },
+          monthlyStore: fyData.monthlyStore || {},
+          activeMonthIndex: fyData.activeMonthIndex ?? 2,
+          createdAt: fyData.createdAt,
+          lastUpdated: fyData.lastUpdated
+        },
+        isFromLegacy: false,
+        schoolData,
+        legacyYear
+      };
+    }
+
+    // Fallback ke data lama pada dokumen root sekolah HANYA jika fiscalYear === legacyYear
+    if (fiscalYear === legacyYear && schoolData) {
+      return {
+        yearData: {
+          year: fiscalYear,
+          metadata: extractYearScopedMetadata(schoolData.metadata),
+          monthlyStore: schoolData.monthlyStore || {},
+          activeMonthIndex: schoolData.activeMonthIndex ?? 2
+        },
+        isFromLegacy: true,
+        schoolData,
+        legacyYear
+      };
+    }
+
+    return {
+      yearData: {
+        year: fiscalYear,
+        metadata: { tahunAnggaran: fiscalYear },
+        monthlyStore: {},
+        activeMonthIndex: 2
+      },
+      isFromLegacy: false,
+      schoolData,
+      legacyYear
+    };
+  } catch (err: any) {
+    if (err?.code === 'permission-denied') {
+      console.warn('Firestore fiscalYear fetch dilewati karena permission rules:', err.message);
+    } else if (isOfflineError(err)) {
+      console.warn('Firestore offline saat membaca tahun anggaran:', err?.message || err);
+    } else {
+      console.error('Error membaca data tahun anggaran dari Firestore:', err);
+    }
+    return null;
+  }
+}
+
+export function subscribeToFiscalYearCloudData(
+  schoolDocId: string,
+  fiscalYear: string,
+  onUpdate: (data: FiscalYearCloudData) => void,
+  onStatusChange?: (status: CloudSyncStatus) => void
+) {
+  if (!isValidSchoolId(schoolDocId) || !isValidFiscalYear(fiscalYear)) {
+    return () => {};
+  }
+  const docRef = doc(db, 'schools', schoolDocId, 'fiscalYears', fiscalYear);
+  return onSnapshot(
+    docRef,
+    (snap) => {
+      if (snap.metadata.hasPendingWrites) return;
+      if (snap.exists()) {
+        onUpdate(snap.data() as FiscalYearCloudData);
+        if (onStatusChange) onStatusChange('synced');
+      }
+    },
+    (error) => {
+      if (isQuotaError(error)) {
+        isQuotaExceededGlobal = true;
+        if (onStatusChange) onStatusChange('quota_exceeded');
+      } else if (isOfflineError(error)) {
+        console.warn('Realtime listener fiscalYear offline:', error.message);
+        if (onStatusChange) onStatusChange('offline');
+      } else {
+        console.warn('Realtime listener fiscalYear error:', error);
+        if (onStatusChange) onStatusChange('error');
+      }
+    }
+  );
+}
+
+export async function createFiscalYearInCloud(
+  schoolDocId: string,
+  year: string,
+  initialYearMeta?: YearScopedMetadata,
+  updatedAvailableYears?: string[],
+  legacyYear?: string
+): Promise<boolean> {
+  if (!isValidSchoolId(schoolDocId) || !isValidFiscalYear(year)) {
+    return false;
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return false;
+  }
+
+  try {
+    const cleanMeta = sanitizeForFirestore({
+      tahunAnggaran: year,
+      bulanTahun: `Februari ${year}`,
+      ...(initialYearMeta || {})
+    });
+
+    const fyRef = doc(db, 'schools', schoolDocId, 'fiscalYears', year);
+    const existingFy = await getDoc(fyRef);
+    if (!existingFy.exists()) {
+      await setDoc(
+        fyRef,
+        sanitizeForFirestore({
+          year,
+          metadata: cleanMeta,
+          monthlyStore: {},
+          activeMonthIndex: 2,
+          createdAt: new Date().toISOString(),
+          lastUpdated: serverTimestamp()
+        }),
+        { merge: true }
+      );
+    }
+
+    const schoolPatch: Record<string, any> = {};
+    if (updatedAvailableYears && updatedAvailableYears.length > 0) {
+      schoolPatch.availableYears = normalizeYearList(updatedAvailableYears, year);
+    }
+    if (legacyYear && isValidFiscalYear(legacyYear)) {
+      schoolPatch.legacyYear = legacyYear;
+    }
+    if (Object.keys(schoolPatch).length > 0) {
+      await upsertSchoolFields(schoolDocId, schoolPatch);
+    }
+
+    return true;
+  } catch (err) {
+    console.warn('Gagal membuat dokumen tahun anggaran baru di Firestore:', err);
+    return false;
+  }
+}
+
+export async function saveYearMetadataToFirestore(
+  schoolDocId: string,
+  fiscalYear: string,
+  yearMeta: YearScopedMetadata,
+  onStatusChange?: (status: CloudSyncStatus) => void
+): Promise<boolean> {
+  if (!isValidSchoolId(schoolDocId) || !isValidFiscalYear(fiscalYear)) {
+    return false;
+  }
+  if (isQuotaExceededGlobal) {
+    if (onStatusChange) onStatusChange('quota_exceeded');
+    return false;
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    if (onStatusChange) onStatusChange('offline');
+    return false;
+  }
+
+  const hashKey = makeSyncKey(schoolDocId, 'yearMetadata', fiscalYear);
+  const currentHash = computeSyncHash(yearMeta);
+  if (lastSavedHashes.get(hashKey) === currentHash) {
+    if (onStatusChange && !hasPendingSaves(schoolDocId, fiscalYear)) onStatusChange('synced');
+    return true;
+  }
+
+  if (onStatusChange) onStatusChange('syncing');
+  try {
+    const cleanMeta = sanitizeForFirestore({
+      ...yearMeta,
+      tahunAnggaran: fiscalYear
+    });
+    await upsertFiscalYearFields(schoolDocId, fiscalYear, { metadata: cleanMeta });
+    lastSavedHashes.set(hashKey, currentHash);
+    if (onStatusChange && !hasPendingSaves(schoolDocId, fiscalYear)) onStatusChange('synced');
+    return true;
+  } catch (err: any) {
+    handleSchoolWriteError(err, onStatusChange);
+    return false;
+  }
+}
+
+export function debounceSaveYearMetadata(
+  schoolDocId: string,
+  fiscalYear: string,
+  yearMeta: YearScopedMetadata,
+  onStatusChange?: (status: CloudSyncStatus) => void,
+  delay: number = 1000
+): boolean {
+  if (!isValidSchoolId(schoolDocId) || !isValidFiscalYear(fiscalYear)) {
+    return false;
+  }
+  if (isQuotaExceededGlobal) {
+    if (onStatusChange) onStatusChange('quota_exceeded');
+    return false;
+  }
+
+  const hashKey = makeSyncKey(schoolDocId, 'yearMetadata', fiscalYear);
+  const currentHash = computeSyncHash(yearMeta);
+  if (lastSavedHashes.get(hashKey) === currentHash) {
+    if (onStatusChange && !hasPendingSaves(schoolDocId, fiscalYear)) onStatusChange('synced');
+    return true;
+  }
+
+  if (onStatusChange) onStatusChange('syncing');
+
+  const pendingKey = hashKey;
+  const existingPending = pendingSaves.get(pendingKey);
+  if (existingPending) {
+    clearTimeout(existingPending.timer);
+  }
+
+  const flush = async () => {
+    try {
+      await saveYearMetadataToFirestore(schoolDocId, fiscalYear, yearMeta, onStatusChange);
+    } catch {
+      // handled
+    }
+  };
+
+  const timer = setTimeout(async () => {
+    pendingSaves.delete(pendingKey);
+    await flush();
+  }, delay);
+
+  pendingSaves.set(pendingKey, {
+    schoolId: schoolDocId,
+    fiscalYear,
+    timer,
+    flush
+  });
+
+  return true;
+}
+
+export function debounceSaveChangedMonthsToYearFirestore(
+  schoolDocId: string,
+  fiscalYear: string,
+  monthlyStore: Record<number, MonthlyArchive | null>,
+  onStatusChange?: (status: CloudSyncStatus) => void,
+  delay: number = 1200
+): boolean {
+  if (!isValidSchoolId(schoolDocId)) {
+    return rejectInvalidSchoolId('debounceSaveChangedMonthsToYearFirestore', schoolDocId);
+  }
+  if (!isValidFiscalYear(fiscalYear)) {
+    return debounceSaveChangedMonthsToFirestore(schoolDocId, monthlyStore, onStatusChange, delay);
+  }
+  if (isQuotaExceededGlobal) {
+    if (onStatusChange) onStatusChange('quota_exceeded');
+    return false;
+  }
+
+  const changedMonths: Array<{ month: number; hash: string; value: MonthlyArchive | null }> = [];
+  for (let m = 1; m <= 12; m++) {
+    const val = monthlyStore[m] ?? null;
+    const hash = computeSyncHash(val);
+    if (lastSavedHashes.get(makeSyncKey(schoolDocId, `month:${m}`, fiscalYear)) !== hash) {
+      changedMonths.push({ month: m, hash, value: val });
+    }
+  }
+
+  if (changedMonths.length === 0) {
+    if (onStatusChange && !hasPendingSaves(schoolDocId, fiscalYear)) onStatusChange('synced');
+    return true;
+  }
+
+  if (onStatusChange) onStatusChange('syncing');
+
+  const pendingKey = makeSyncKey(schoolDocId, 'monthlyStore', fiscalYear);
+  const existingPending = pendingSaves.get(pendingKey);
+  if (existingPending) {
+    clearTimeout(existingPending.timer);
+  }
+
+  const flush = async () => {
+    try {
+      const docRef = doc(db, 'schools', schoolDocId, 'fiscalYears', fiscalYear);
+      const args: any[] = [];
+      const fallbackMonthly: Record<string, any> = {};
+
+      for (const item of changedMonths) {
+        const cleanVal = item.value ? sanitizeForFirestore(item.value) : null;
+        args.push(new FieldPath('monthlyStore', String(item.month)), cleanVal);
+        fallbackMonthly[String(item.month)] = cleanVal;
+      }
+      args.push('year', fiscalYear, 'lastUpdated', serverTimestamp());
+
+      try {
+        await (updateDoc as any)(docRef, ...args);
+      } catch (err: any) {
+        if (isDocNotFoundError(err)) {
+          await setDoc(
+            docRef,
+            sanitizeForFirestore({
+              year: fiscalYear,
+              monthlyStore: fallbackMonthly,
+              createdAt: new Date().toISOString(),
+              lastUpdated: serverTimestamp()
+            }),
+            { merge: true }
+          );
+        } else {
+          throw err;
+        }
+      }
+
+      for (const item of changedMonths) {
+        lastSavedHashes.set(makeSyncKey(schoolDocId, `month:${item.month}`, fiscalYear), item.hash);
+      }
+      if (onStatusChange && !hasPendingSaves(schoolDocId, fiscalYear)) onStatusChange('synced');
+    } catch (err: any) {
+      handleSchoolWriteError(err, onStatusChange);
+    }
+  };
+
+  const timer = setTimeout(async () => {
+    pendingSaves.delete(pendingKey);
+    await flush();
+  }, delay);
+
+  pendingSaves.set(pendingKey, {
+    schoolId: schoolDocId,
+    fiscalYear,
+    timer,
+    flush
+  });
+
+  return true;
+}
+
+export function debounceSaveYearActiveMonthIndex(
+  schoolDocId: string,
+  fiscalYear: string,
+  activeMonthIndex: number,
+  delay: number = 1200
+): boolean {
+  if (!isValidSchoolId(schoolDocId) || !isValidFiscalYear(fiscalYear)) return false;
+  if (isQuotaExceededGlobal) return false;
+
+  const hashKey = makeSyncKey(schoolDocId, 'activeMonthIndex', fiscalYear);
+  const currentHash = computeSyncHash(activeMonthIndex);
+  if (lastSavedHashes.get(hashKey) === currentHash) return true;
+
+  const pendingKey = hashKey;
+  const existing = pendingSaves.get(pendingKey);
+  if (existing) clearTimeout(existing.timer);
+
+  const flush = async () => {
+    try {
+      await upsertFiscalYearFields(schoolDocId, fiscalYear, { activeMonthIndex });
+      lastSavedHashes.set(hashKey, currentHash);
+    } catch {
+      // ignore non-critical month index write error
+    }
+  };
+
+  const timer = setTimeout(async () => {
+    pendingSaves.delete(pendingKey);
+    await flush();
+  }, delay);
+
+  pendingSaves.set(pendingKey, {
+    schoolId: schoolDocId,
+    fiscalYear,
+    timer,
+    flush
+  });
+
+  return true;
+}
+
 /**
  * Menyimpan SATU field spesifik pada dokumen schools/{schoolDocId} secara debounced + granular
- * agar pengeditan oleh satu anggota tidak menimpa field lain milik anggota lain.
  */
-export function debounceSaveSchoolField<K extends 'metadata' | 'students' | 'eskulList'>(
+export function debounceSaveSchoolField<
+  K extends 'metadata' | 'students' | 'eskulList' | 'availableYears' | 'legacyYear' | 'defaultYear'
+>(
   schoolDocId: string,
   field: K,
   value: SchoolCloudData[K],
@@ -365,8 +986,7 @@ export function debounceSaveSchoolField<K extends 'metadata' | 'students' | 'esk
 }
 
 /**
- * Menyimpan HANYA bulan-bulan yang berubah pada monthlyStore di schools/{schoolDocId}
- * menggunakan field path spesifik (monthlyStore.1 .. monthlyStore.12).
+ * Legacy fallback: Menyimpan bulan pada monthlyStore di dokumen root schools/{schoolDocId}
  */
 export function debounceSaveChangedMonthsToFirestore(
   schoolDocId: string,
@@ -461,7 +1081,8 @@ export function debounceSaveChangedMonthsToFirestore(
 export function debounceSaveToFirestore(
   schoolDocId: string,
   data: Partial<SchoolCloudData>,
-  onStatusChange?: (status: CloudSyncStatus) => void
+  onStatusChange?: (status: CloudSyncStatus) => void,
+  fiscalYear?: string
 ): boolean {
   if (!isValidSchoolId(schoolDocId)) {
     return rejectInvalidSchoolId('debounceSaveToFirestore', schoolDocId);
@@ -469,7 +1090,18 @@ export function debounceSaveToFirestore(
 
   let ok = true;
   if (data.metadata !== undefined) {
-    ok = debounceSaveSchoolField(schoolDocId, 'metadata', data.metadata, onStatusChange) && ok;
+    if (isValidFiscalYear(fiscalYear)) {
+      const sharedMeta = extractSharedSchoolMetadata(data.metadata);
+      const yearMeta = extractYearScopedMetadata(data.metadata);
+      if (Object.keys(sharedMeta).length > 0) {
+        ok = debounceSaveSchoolField(schoolDocId, 'metadata', sharedMeta, onStatusChange) && ok;
+      }
+      if (Object.keys(yearMeta).length > 0) {
+        ok = debounceSaveYearMetadata(schoolDocId, fiscalYear, yearMeta, onStatusChange) && ok;
+      }
+    } else {
+      ok = debounceSaveSchoolField(schoolDocId, 'metadata', data.metadata, onStatusChange) && ok;
+    }
   }
   if (data.students !== undefined) {
     ok = debounceSaveSchoolField(schoolDocId, 'students', data.students, onStatusChange) && ok;
@@ -481,7 +1113,9 @@ export function debounceSaveToFirestore(
     ok = debounceSaveTeachersToFirestore(schoolDocId, data.teachers, onStatusChange) && ok;
   }
   if (data.monthlyStore !== undefined) {
-    ok = debounceSaveChangedMonthsToFirestore(schoolDocId, data.monthlyStore, onStatusChange) && ok;
+    ok = isValidFiscalYear(fiscalYear)
+      ? debounceSaveChangedMonthsToYearFirestore(schoolDocId, fiscalYear, data.monthlyStore, onStatusChange) && ok
+      : debounceSaveChangedMonthsToFirestore(schoolDocId, data.monthlyStore, onStatusChange) && ok;
   }
   return ok;
 }
@@ -499,7 +1133,9 @@ export async function fetchSchoolDataFromCloud(schoolDocId: string): Promise<Sch
     const docRef = doc(db, 'schools', schoolDocId);
     const snap = await getDoc(docRef);
     if (snap.exists()) {
-      return snap.data() as SchoolCloudData;
+      const data = snap.data() as SchoolCloudData;
+      legacyYearCache.set(schoolDocId, inferLegacyYearFromSchoolData(data));
+      return data;
     }
     return null;
   } catch (err: any) {
@@ -514,12 +1150,16 @@ export async function fetchSchoolDataFromCloud(schoolDocId: string): Promise<Sch
   }
 }
 
-// Simpan langsung satu bulan data logistik ke logistik_data/{schoolDocId} (granular per bulan)
+// ==========================================
+// LOGISTIK (ATK / ALKEB) YEAR-AWARE SYNC
+// ==========================================
+
 export async function saveLogistikMonthToFirestore(
   schoolDocId: string,
   monthIndex: number,
   monthData: MonthLogistikData,
-  onStatusChange?: (status: CloudSyncStatus) => void
+  onStatusChange?: (status: CloudSyncStatus) => void,
+  fiscalYear?: string
 ): Promise<boolean> {
   if (!isValidSchoolId(schoolDocId)) {
     return rejectInvalidSchoolId('saveLogistikMonthToFirestore', schoolDocId);
@@ -531,9 +1171,12 @@ export async function saveLogistikMonthToFirestore(
 
   if (onStatusChange) onStatusChange('syncing');
   try {
-    const logistikDocRef = doc(db, 'logistik_data', schoolDocId);
+    const logistikDocRef = getModuleDocRef(schoolDocId, 'logistik', fiscalYear);
     const cleanMonth = sanitizeForFirestore(monthData);
-    await upsertMapEntry(logistikDocRef, schoolDocId, 'months', String(monthIndex), cleanMonth, false);
+    const baseMeta = isValidFiscalYear(fiscalYear)
+      ? { id: schoolDocId, year: fiscalYear }
+      : { id: schoolDocId };
+    await upsertMapEntry(logistikDocRef, baseMeta, 'months', String(monthIndex), cleanMonth, false);
     if (onStatusChange) onStatusChange('synced');
     return true;
   } catch (err: any) {
@@ -555,7 +1198,8 @@ export function debounceSaveLogistikMonthToFirestore(
   schoolDocId: string,
   monthIndex: number,
   monthData: MonthLogistikData,
-  onStatusChange?: (status: CloudSyncStatus) => void
+  onStatusChange?: (status: CloudSyncStatus) => void,
+  fiscalYear?: string
 ): boolean {
   if (!isValidSchoolId(schoolDocId)) {
     return rejectInvalidSchoolId('debounceSaveLogistikMonthToFirestore', schoolDocId);
@@ -563,7 +1207,7 @@ export function debounceSaveLogistikMonthToFirestore(
 
   if (onStatusChange) onStatusChange('syncing');
 
-  const pendingKey = `${schoolDocId}:logistik_m${monthIndex}`;
+  const pendingKey = makeSyncKey(schoolDocId, `logistik_m${monthIndex}`, fiscalYear);
   const existingPending = pendingSaves.get(pendingKey);
   if (existingPending) {
     clearTimeout(existingPending.timer);
@@ -571,7 +1215,7 @@ export function debounceSaveLogistikMonthToFirestore(
 
   const flush = async () => {
     try {
-      await saveLogistikMonthToFirestore(schoolDocId, monthIndex, monthData, onStatusChange);
+      await saveLogistikMonthToFirestore(schoolDocId, monthIndex, monthData, onStatusChange, fiscalYear);
     } catch {
       // Handled inside saveLogistikMonthToFirestore
     }
@@ -584,6 +1228,7 @@ export function debounceSaveLogistikMonthToFirestore(
 
   pendingSaves.set(pendingKey, {
     schoolId: schoolDocId,
+    fiscalYear,
     timer,
     flush
   });
@@ -591,11 +1236,11 @@ export function debounceSaveLogistikMonthToFirestore(
   return true;
 }
 
-// Simpan langsung seluruh peta logistik ke Firestore (kanonik di logistik_data/{schoolDocId})
 export async function saveLogistikToFirestore(
   schoolDocId: string,
   logistikStore: Record<number, MonthLogistikData>,
-  onStatusChange?: (status: CloudSyncStatus) => void
+  onStatusChange?: (status: CloudSyncStatus) => void,
+  fiscalYear?: string
 ): Promise<boolean> {
   if (!isValidSchoolId(schoolDocId)) {
     return rejectInvalidSchoolId('saveLogistikToFirestore', schoolDocId);
@@ -607,9 +1252,10 @@ export async function saveLogistikToFirestore(
 
   if (onStatusChange) onStatusChange('syncing');
   try {
-    const logistikDocRef = doc(db, 'logistik_data', schoolDocId);
+    const logistikDocRef = getModuleDocRef(schoolDocId, 'logistik', fiscalYear);
     const cleanLogistik = sanitizeForFirestore({
       id: schoolDocId,
+      ...(isValidFiscalYear(fiscalYear) ? { year: fiscalYear } : {}),
       months: logistikStore,
       updatedAt: new Date().toISOString(),
       lastUpdated: serverTimestamp()
@@ -636,12 +1282,13 @@ export async function saveLogistikToFirestore(
 export function subscribeToLogistikData(
   schoolDocId: string,
   onUpdate: (months: Record<number, MonthLogistikData>) => void,
-  onStatusChange?: (status: CloudSyncStatus) => void
+  onStatusChange?: (status: CloudSyncStatus) => void,
+  fiscalYear?: string
 ) {
   if (!isValidSchoolId(schoolDocId)) {
     return () => {};
   }
-  const docRef = doc(db, 'logistik_data', schoolDocId);
+  const docRef = getModuleDocRef(schoolDocId, 'logistik', fiscalYear);
   return onSnapshot(
     docRef,
     (snap) => {
@@ -669,12 +1316,118 @@ export function subscribeToLogistikData(
   );
 }
 
-// Simpan satu kegiatan Kombel secara granular ke kombel_data/{schoolDocId}
+export function debounceSaveLogistikToFirestore(
+  schoolDocId: string,
+  logistikStore: Record<number, MonthLogistikData>,
+  onStatusChange?: (status: CloudSyncStatus) => void,
+  fiscalYear?: string
+): boolean {
+  if (!isValidSchoolId(schoolDocId)) {
+    return rejectInvalidSchoolId('debounceSaveLogistikToFirestore', schoolDocId);
+  }
+
+  if (onStatusChange) onStatusChange('syncing');
+
+  const pendingKey = makeSyncKey(schoolDocId, 'logistik', fiscalYear);
+  const existingPending = pendingSaves.get(pendingKey);
+  if (existingPending) {
+    clearTimeout(existingPending.timer);
+  }
+
+  const flush = async () => {
+    try {
+      await saveLogistikToFirestore(schoolDocId, logistikStore, onStatusChange, fiscalYear);
+    } catch {
+      // Handled inside saveLogistikToFirestore
+    }
+  };
+
+  const timer = setTimeout(async () => {
+    pendingSaves.delete(pendingKey);
+    await flush();
+  }, 1000);
+
+  pendingSaves.set(pendingKey, {
+    schoolId: schoolDocId,
+    fiscalYear,
+    timer,
+    flush
+  });
+
+  return true;
+}
+
+export async function fetchLogistikFromFirestore(
+  schoolDocId: string,
+  fiscalYear?: string
+): Promise<Record<number, MonthLogistikData> | null> {
+  if (!isValidSchoolId(schoolDocId)) {
+    return null;
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return null;
+  }
+
+  try {
+    // 1. Baca dari subkoleksi tahun anggaran bila fiscalYear valid
+    if (isValidFiscalYear(fiscalYear)) {
+      const yearLogistikRef = getModuleDocRef(schoolDocId, 'logistik', fiscalYear);
+      const yearSnap = await getDoc(yearLogistikRef);
+      if (yearSnap.exists()) {
+        const data = yearSnap.data();
+        if (data && data.months) {
+          return data.months as Record<number, MonthLogistikData>;
+        }
+      }
+
+      const legacyYear = await resolveLegacyYear(schoolDocId);
+      if (fiscalYear !== legacyYear) {
+        return null;
+      }
+    }
+
+    // 2. Fallback dokumen lama hanya untuk tahun legacy
+    const logistikDocRef = doc(db, 'logistik_data', schoolDocId);
+    const snap = await getDoc(logistikDocRef);
+    if (snap.exists()) {
+      const data = snap.data();
+      if (data && data.months) {
+        return data.months as Record<number, MonthLogistikData>;
+      }
+    }
+
+    const schoolDocRef = doc(db, 'schools', schoolDocId);
+    const schoolSnap = await getDoc(schoolDocRef);
+    if (schoolSnap.exists()) {
+      const schoolData = schoolSnap.data() as SchoolCloudData;
+      if (schoolData && schoolData.logistikStore) {
+        return schoolData.logistikStore;
+      }
+    }
+
+    return null;
+  } catch (err: any) {
+    if (err?.code === 'permission-denied') {
+      console.warn('Firestore logistik fetch dilewati karena permission rules atau mode offline');
+    } else if (isOfflineError(err)) {
+      console.warn('Firestore logistik fetch ditunda (mode offline):', err?.message || err);
+    } else {
+      console.error('Error mengambil data logistik dari Firestore:', err);
+    }
+    return null;
+  }
+}
+
+// ==========================================
+// KOMBEL LPJ YEAR-AWARE SYNC
+// ==========================================
+
 export async function saveKombelRecordToFirestore(
   schoolDocId: string,
   recordKey: string,
   record: any,
-  onStatusChange?: (status: CloudSyncStatus) => void
+  onStatusChange?: (status: CloudSyncStatus) => void,
+  fiscalYear?: string
 ): Promise<boolean> {
   if (!isValidSchoolId(schoolDocId)) {
     return rejectInvalidSchoolId('saveKombelRecordToFirestore', schoolDocId);
@@ -686,9 +1439,12 @@ export async function saveKombelRecordToFirestore(
 
   if (onStatusChange) onStatusChange('syncing');
   try {
-    const kombelDocRef = doc(db, 'kombel_data', schoolDocId);
+    const kombelDocRef = getModuleDocRef(schoolDocId, 'kombel', fiscalYear);
     const cleanRec = sanitizeForFirestore(record);
-    await upsertMapEntry(kombelDocRef, schoolDocId, 'records', recordKey, cleanRec, false);
+    const baseMeta = isValidFiscalYear(fiscalYear)
+      ? { id: schoolDocId, year: fiscalYear }
+      : { id: schoolDocId };
+    await upsertMapEntry(kombelDocRef, baseMeta, 'records', recordKey, cleanRec, false);
     if (onStatusChange) onStatusChange('synced');
     return true;
   } catch (err: any) {
@@ -698,11 +1454,11 @@ export async function saveKombelRecordToFirestore(
   }
 }
 
-// Simpan data Kombel ke Firestore (kanonik di kombel_data/{schoolDocId})
 export async function saveKombelToFirestore(
   schoolDocId: string,
   kombelStore: Record<string, any>,
-  onStatusChange?: (status: CloudSyncStatus) => void
+  onStatusChange?: (status: CloudSyncStatus) => void,
+  fiscalYear?: string
 ): Promise<boolean> {
   if (!isValidSchoolId(schoolDocId)) {
     return rejectInvalidSchoolId('saveKombelToFirestore', schoolDocId);
@@ -714,9 +1470,10 @@ export async function saveKombelToFirestore(
 
   if (onStatusChange) onStatusChange('syncing');
   try {
-    const kombelDocRef = doc(db, 'kombel_data', schoolDocId);
+    const kombelDocRef = getModuleDocRef(schoolDocId, 'kombel', fiscalYear);
     const cleanKombel = sanitizeForFirestore({
       id: schoolDocId,
+      ...(isValidFiscalYear(fiscalYear) ? { year: fiscalYear } : {}),
       records: kombelStore,
       updatedAt: new Date().toISOString(),
       lastUpdated: serverTimestamp()
@@ -732,11 +1489,26 @@ export async function saveKombelToFirestore(
   }
 }
 
-// Mengambil data Kombel dari Firestore
-export async function fetchKombelFromFirestore(schoolDocId: string): Promise<Record<string, any> | null> {
+export async function fetchKombelFromFirestore(
+  schoolDocId: string,
+  fiscalYear?: string
+): Promise<Record<string, any> | null> {
   if (!isValidSchoolId(schoolDocId)) return null;
   if (typeof navigator !== 'undefined' && !navigator.onLine) return null;
   try {
+    if (isValidFiscalYear(fiscalYear)) {
+      const yearKombelRef = getModuleDocRef(schoolDocId, 'kombel', fiscalYear);
+      const yearSnap = await getDoc(yearKombelRef);
+      if (yearSnap.exists() && yearSnap.data()?.records) {
+        return yearSnap.data().records;
+      }
+
+      const legacyYear = await resolveLegacyYear(schoolDocId);
+      if (fiscalYear !== legacyYear) {
+        return null;
+      }
+    }
+
     const kombelDocRef = doc(db, 'kombel_data', schoolDocId);
     const snap = await getDoc(kombelDocRef);
     if (snap.exists() && snap.data()?.records) {
@@ -757,12 +1529,13 @@ export async function fetchKombelFromFirestore(schoolDocId: string): Promise<Rec
 export function subscribeToKombelData(
   schoolDocId: string,
   onUpdate: (records: Record<string, any>) => void,
-  onStatusChange?: (status: CloudSyncStatus) => void
+  onStatusChange?: (status: CloudSyncStatus) => void,
+  fiscalYear?: string
 ) {
   if (!isValidSchoolId(schoolDocId)) {
     return () => {};
   }
-  const docRef = doc(db, 'kombel_data', schoolDocId);
+  const docRef = getModuleDocRef(schoolDocId, 'kombel', fiscalYear);
   return onSnapshot(
     docRef,
     (snap) => {
@@ -790,91 +1563,7 @@ export function subscribeToKombelData(
   );
 }
 
-export function debounceSaveLogistikToFirestore(
-  schoolDocId: string,
-  logistikStore: Record<number, MonthLogistikData>,
-  onStatusChange?: (status: CloudSyncStatus) => void
-): boolean {
-  if (!isValidSchoolId(schoolDocId)) {
-    return rejectInvalidSchoolId('debounceSaveLogistikToFirestore', schoolDocId);
-  }
-
-  if (onStatusChange) onStatusChange('syncing');
-
-  const pendingKey = `${schoolDocId}:logistik`;
-  const existingPending = pendingSaves.get(pendingKey);
-  if (existingPending) {
-    clearTimeout(existingPending.timer);
-  }
-
-  const flush = async () => {
-    try {
-      await saveLogistikToFirestore(schoolDocId, logistikStore, onStatusChange);
-    } catch {
-      // Handled inside saveLogistikToFirestore
-    }
-  };
-
-  const timer = setTimeout(async () => {
-    pendingSaves.delete(pendingKey);
-    await flush();
-  }, 1000);
-
-  pendingSaves.set(pendingKey, {
-    schoolId: schoolDocId,
-    timer,
-    flush
-  });
-
-  return true;
-}
-
-// Mengambil data logistik bulanan langsung dari Firestore
-export async function fetchLogistikFromFirestore(
-  schoolDocId: string
-): Promise<Record<number, MonthLogistikData> | null> {
-  if (!isValidSchoolId(schoolDocId)) {
-    return null;
-  }
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    return null;
-  }
-
-  try {
-    // Coba baca dari koleksi logistik_data
-    const logistikDocRef = doc(db, 'logistik_data', schoolDocId);
-    const snap = await getDoc(logistikDocRef);
-    if (snap.exists()) {
-      const data = snap.data();
-      if (data && data.months) {
-        return data.months as Record<number, MonthLogistikData>;
-      }
-    }
-
-    // Fallback baca dari schools/{schoolDocId}
-    const schoolDocRef = doc(db, 'schools', schoolDocId);
-    const schoolSnap = await getDoc(schoolDocRef);
-    if (schoolSnap.exists()) {
-      const schoolData = schoolSnap.data() as SchoolCloudData;
-      if (schoolData && schoolData.logistikStore) {
-        return schoolData.logistikStore;
-      }
-    }
-
-    return null;
-  } catch (err: any) {
-    if (err?.code === 'permission-denied') {
-      console.warn('Firestore logistik fetch dilewati karena permission rules atau mode offline');
-    } else if (isOfflineError(err)) {
-      console.warn('Firestore logistik fetch ditunda (mode offline):', err?.message || err);
-    } else {
-      console.error('Error mengambil data logistik dari Firestore:', err);
-    }
-    return null;
-  }
-}
-
-// Langganan pembaruan realtime dari Firestore (mengabaikan hasPendingWrites agar tidak echo)
+// Langganan pembaruan realtime dokumen sekolah utama (master & shared metadata)
 export function subscribeToSchoolCloudData(
   schoolDocId: string,
   onUpdate: (data: SchoolCloudData) => void,
@@ -909,7 +1598,7 @@ export function subscribeToSchoolCloudData(
 }
 
 // ==========================================
-// MASTER GURU / GTK FIREBASE SYNC
+// MASTER GURU / GTK FIREBASE SYNC (LINTAS TAHUN)
 // ==========================================
 
 export async function saveTeachersToFirestore(
@@ -937,7 +1626,6 @@ export async function saveTeachersToFirestore(
   try {
     const cleanTeachers = sanitizeForFirestore(teachers || []);
 
-    // 1. Simpan ke koleksi teachers_data/{schoolDocId}
     const teachersDocRef = doc(db, 'teachers_data', schoolDocId);
     await setDoc(
       teachersDocRef,
@@ -950,7 +1638,6 @@ export async function saveTeachersToFirestore(
       { merge: true }
     );
 
-    // 2. Sinkronkan hanya field teachers pada schools/{schoolDocId} (tanpa menimpa field lain)
     await upsertSchoolFields(schoolDocId, { teachers: cleanTeachers });
 
     lastSavedHashes.set(hashKey, currentHash);
@@ -1028,7 +1715,6 @@ export async function fetchTeachersFromFirestore(
   }
 
   try {
-    // 1. Coba baca dari koleksi teachers_data/{schoolDocId}
     const teachersDocRef = doc(db, 'teachers_data', schoolDocId);
     const snap = await getDoc(teachersDocRef);
     if (snap.exists()) {
@@ -1038,7 +1724,6 @@ export async function fetchTeachersFromFirestore(
       }
     }
 
-    // 2. Fallback baca dari schools/{schoolDocId}
     const schoolDocRef = doc(db, 'schools', schoolDocId);
     const schoolSnap = await getDoc(schoolDocRef);
     if (schoolSnap.exists()) {
@@ -1094,14 +1779,15 @@ export function subscribeToTeachersData(
 }
 
 // ==========================================
-// PERBAIKAN SAPRAS LPJ FIREBASE SYNC
+// PERBAIKAN SAPRAS LPJ YEAR-AWARE SYNC
 // ==========================================
 
 export async function savePerbaikanMonthToFirestore(
   schoolDocId: string,
   monthIndex: number,
   monthData: MonthPerbaikanData | null,
-  onStatusChange?: (status: CloudSyncStatus) => void
+  onStatusChange?: (status: CloudSyncStatus) => void,
+  fiscalYear?: string
 ): Promise<boolean> {
   if (!isValidSchoolId(schoolDocId)) {
     return rejectInvalidSchoolId('savePerbaikanMonthToFirestore', schoolDocId);
@@ -1113,11 +1799,14 @@ export async function savePerbaikanMonthToFirestore(
 
   if (onStatusChange) onStatusChange('syncing');
   try {
-    const perbaikanDocRef = doc(db, 'perbaikan_data', schoolDocId);
+    const perbaikanDocRef = getModuleDocRef(schoolDocId, 'perbaikan', fiscalYear);
     const cleanMonth = monthData ? sanitizeForFirestore(monthData) : null;
+    const baseMeta = isValidFiscalYear(fiscalYear)
+      ? { id: schoolDocId, year: fiscalYear }
+      : { id: schoolDocId };
     await upsertMapEntry(
       perbaikanDocRef,
-      schoolDocId,
+      baseMeta,
       'months',
       String(monthIndex),
       cleanMonth,
@@ -1144,7 +1833,8 @@ export function debounceSavePerbaikanMonthToFirestore(
   schoolDocId: string,
   monthIndex: number,
   monthData: MonthPerbaikanData | null,
-  onStatusChange?: (status: CloudSyncStatus) => void
+  onStatusChange?: (status: CloudSyncStatus) => void,
+  fiscalYear?: string
 ): boolean {
   if (!isValidSchoolId(schoolDocId)) {
     return rejectInvalidSchoolId('debounceSavePerbaikanMonthToFirestore', schoolDocId);
@@ -1152,7 +1842,7 @@ export function debounceSavePerbaikanMonthToFirestore(
 
   if (onStatusChange) onStatusChange('syncing');
 
-  const pendingKey = `${schoolDocId}:perbaikan_m${monthIndex}`;
+  const pendingKey = makeSyncKey(schoolDocId, `perbaikan_m${monthIndex}`, fiscalYear);
   const existingPending = pendingSaves.get(pendingKey);
   if (existingPending) {
     clearTimeout(existingPending.timer);
@@ -1160,7 +1850,7 @@ export function debounceSavePerbaikanMonthToFirestore(
 
   const flush = async () => {
     try {
-      await savePerbaikanMonthToFirestore(schoolDocId, monthIndex, monthData, onStatusChange);
+      await savePerbaikanMonthToFirestore(schoolDocId, monthIndex, monthData, onStatusChange, fiscalYear);
     } catch {
       // Handled inside savePerbaikanMonthToFirestore
     }
@@ -1173,6 +1863,7 @@ export function debounceSavePerbaikanMonthToFirestore(
 
   pendingSaves.set(pendingKey, {
     schoolId: schoolDocId,
+    fiscalYear,
     timer,
     flush
   });
@@ -1183,7 +1874,8 @@ export function debounceSavePerbaikanMonthToFirestore(
 export async function savePerbaikanToFirestore(
   schoolDocId: string,
   perbaikanStore: Record<number, MonthPerbaikanData>,
-  onStatusChange?: (status: CloudSyncStatus) => void
+  onStatusChange?: (status: CloudSyncStatus) => void,
+  fiscalYear?: string
 ): Promise<boolean> {
   if (!isValidSchoolId(schoolDocId)) {
     return rejectInvalidSchoolId('savePerbaikanToFirestore', schoolDocId);
@@ -1195,9 +1887,10 @@ export async function savePerbaikanToFirestore(
 
   if (onStatusChange) onStatusChange('syncing');
   try {
-    const perbaikanDocRef = doc(db, 'perbaikan_data', schoolDocId);
+    const perbaikanDocRef = getModuleDocRef(schoolDocId, 'perbaikan', fiscalYear);
     const cleanPerbaikan = sanitizeForFirestore({
       id: schoolDocId,
+      ...(isValidFiscalYear(fiscalYear) ? { year: fiscalYear } : {}),
       months: perbaikanStore,
       updatedAt: new Date().toISOString(),
       lastUpdated: serverTimestamp()
@@ -1224,7 +1917,8 @@ export async function savePerbaikanToFirestore(
 export function debounceSavePerbaikanToFirestore(
   schoolDocId: string,
   perbaikanStore: Record<number, MonthPerbaikanData>,
-  onStatusChange?: (status: CloudSyncStatus) => void
+  onStatusChange?: (status: CloudSyncStatus) => void,
+  fiscalYear?: string
 ): boolean {
   if (!isValidSchoolId(schoolDocId)) {
     return rejectInvalidSchoolId('debounceSavePerbaikanToFirestore', schoolDocId);
@@ -1232,7 +1926,7 @@ export function debounceSavePerbaikanToFirestore(
 
   if (onStatusChange) onStatusChange('syncing');
 
-  const pendingKey = `${schoolDocId}:perbaikan`;
+  const pendingKey = makeSyncKey(schoolDocId, 'perbaikan', fiscalYear);
   const existingPending = pendingSaves.get(pendingKey);
   if (existingPending) {
     clearTimeout(existingPending.timer);
@@ -1240,7 +1934,7 @@ export function debounceSavePerbaikanToFirestore(
 
   const flush = async () => {
     try {
-      await savePerbaikanToFirestore(schoolDocId, perbaikanStore, onStatusChange);
+      await savePerbaikanToFirestore(schoolDocId, perbaikanStore, onStatusChange, fiscalYear);
     } catch {
       // Handled inside savePerbaikanToFirestore
     }
@@ -1253,6 +1947,7 @@ export function debounceSavePerbaikanToFirestore(
 
   pendingSaves.set(pendingKey, {
     schoolId: schoolDocId,
+    fiscalYear,
     timer,
     flush
   });
@@ -1261,7 +1956,8 @@ export function debounceSavePerbaikanToFirestore(
 }
 
 export async function fetchPerbaikanFromFirestore(
-  schoolDocId: string
+  schoolDocId: string,
+  fiscalYear?: string
 ): Promise<Record<number, MonthPerbaikanData> | null> {
   if (!isValidSchoolId(schoolDocId)) {
     return null;
@@ -1271,7 +1967,22 @@ export async function fetchPerbaikanFromFirestore(
   }
 
   try {
-    // 1. Coba baca dari koleksi perbaikan_data
+    if (isValidFiscalYear(fiscalYear)) {
+      const yearPerbaikanRef = getModuleDocRef(schoolDocId, 'perbaikan', fiscalYear);
+      const yearSnap = await getDoc(yearPerbaikanRef);
+      if (yearSnap.exists()) {
+        const data = yearSnap.data();
+        if (data && data.months) {
+          return data.months as Record<number, MonthPerbaikanData>;
+        }
+      }
+
+      const legacyYear = await resolveLegacyYear(schoolDocId);
+      if (fiscalYear !== legacyYear) {
+        return null;
+      }
+    }
+
     const perbaikanDocRef = doc(db, 'perbaikan_data', schoolDocId);
     const snap = await getDoc(perbaikanDocRef);
     if (snap.exists()) {
@@ -1281,7 +1992,6 @@ export async function fetchPerbaikanFromFirestore(
       }
     }
 
-    // 2. Fallback baca dari schools/{schoolDocId}
     const schoolDocRef = doc(db, 'schools', schoolDocId);
     const schoolSnap = await getDoc(schoolDocRef);
     if (schoolSnap.exists()) {
@@ -1307,12 +2017,13 @@ export async function fetchPerbaikanFromFirestore(
 export function subscribeToPerbaikanData(
   schoolDocId: string,
   onUpdate: (data: Record<number, MonthPerbaikanData>) => void,
-  onStatusChange?: (status: CloudSyncStatus) => void
+  onStatusChange?: (status: CloudSyncStatus) => void,
+  fiscalYear?: string
 ) {
   if (!isValidSchoolId(schoolDocId)) {
     return () => {};
   }
-  const docRef = doc(db, 'perbaikan_data', schoolDocId);
+  const docRef = getModuleDocRef(schoolDocId, 'perbaikan', fiscalYear);
   return onSnapshot(
     docRef,
     (snap) => {
@@ -1337,7 +2048,7 @@ export function subscribeToPerbaikanData(
 }
 
 // ==========================================
-// ESKUL LPJ, HONOR & PRESENSI SYNC
+// ESKUL LPJ, HONOR & PRESENSI YEAR-AWARE SYNC
 // ==========================================
 
 export async function saveEskulRecordToFirestore(
@@ -1345,7 +2056,8 @@ export async function saveEskulRecordToFirestore(
   recordKey: string,
   record: MonthEskulRecord,
   masterSiswaEskul?: Record<string, EskulAnggota[]>,
-  onStatusChange?: (status: CloudSyncStatus) => void
+  onStatusChange?: (status: CloudSyncStatus) => void,
+  fiscalYear?: string
 ): Promise<boolean> {
   if (!isValidSchoolId(schoolDocId)) {
     return rejectInvalidSchoolId('saveEskulRecordToFirestore', schoolDocId);
@@ -1357,9 +2069,12 @@ export async function saveEskulRecordToFirestore(
 
   try {
     if (onStatusChange) onStatusChange('syncing');
-    const eskulDocRef = doc(db, 'eskul_data', schoolDocId);
+    const eskulDocRef = getModuleDocRef(schoolDocId, 'eskul', fiscalYear);
     const cleanRecord = sanitizeForFirestore(record);
-    await upsertMapEntry(eskulDocRef, schoolDocId, 'records', recordKey, cleanRecord, false);
+    const baseMeta = isValidFiscalYear(fiscalYear)
+      ? { id: schoolDocId, year: fiscalYear }
+      : { id: schoolDocId };
+    await upsertMapEntry(eskulDocRef, baseMeta, 'records', recordKey, cleanRecord, false);
 
     if (masterSiswaEskul) {
       const cleanMaster = sanitizeForFirestore(masterSiswaEskul);
@@ -1394,7 +2109,8 @@ export async function saveEskulRecordToFirestore(
 export async function saveEskulMasterSiswaToFirestore(
   schoolDocId: string,
   masterSiswaEskul: Record<string, EskulAnggota[]>,
-  onStatusChange?: (status: CloudSyncStatus) => void
+  onStatusChange?: (status: CloudSyncStatus) => void,
+  fiscalYear?: string
 ): Promise<boolean> {
   if (!isValidSchoolId(schoolDocId)) {
     return rejectInvalidSchoolId('saveEskulMasterSiswaToFirestore', schoolDocId);
@@ -1406,12 +2122,13 @@ export async function saveEskulMasterSiswaToFirestore(
 
   try {
     if (onStatusChange) onStatusChange('syncing');
-    const eskulDocRef = doc(db, 'eskul_data', schoolDocId);
+    const eskulDocRef = getModuleDocRef(schoolDocId, 'eskul', fiscalYear);
     const cleanMaster = sanitizeForFirestore(masterSiswaEskul || {});
     await setDoc(
       eskulDocRef,
       {
         id: schoolDocId,
+        ...(isValidFiscalYear(fiscalYear) ? { year: fiscalYear } : {}),
         masterSiswaEskul: cleanMaster,
         updatedAt: new Date().toISOString(),
         lastServerSync: serverTimestamp()
@@ -1431,7 +2148,8 @@ export async function saveEskulToFirestore(
   schoolDocId: string,
   records: Record<string, MonthEskulRecord>,
   masterSiswaEskul?: Record<string, EskulAnggota[]>,
-  onStatusChange?: (status: CloudSyncStatus) => void
+  onStatusChange?: (status: CloudSyncStatus) => void,
+  fiscalYear?: string
 ): Promise<boolean> {
   if (!isValidSchoolId(schoolDocId)) {
     return rejectInvalidSchoolId('saveEskulToFirestore', schoolDocId);
@@ -1449,13 +2167,14 @@ export async function saveEskulToFirestore(
 
     const eskulPayload = {
       id: schoolDocId,
+      ...(isValidFiscalYear(fiscalYear) ? { year: fiscalYear } : {}),
       records: cleanRecords,
       masterSiswaEskul: cleanMasterSiswa,
       updatedAt: new Date().toISOString(),
       lastServerSync: serverTimestamp()
     };
 
-    const eskulDocRef = doc(db, 'eskul_data', schoolDocId);
+    const eskulDocRef = getModuleDocRef(schoolDocId, 'eskul', fiscalYear);
     await setDoc(eskulDocRef, eskulPayload, { merge: true });
 
     if (onStatusChange) onStatusChange('synced');
@@ -1480,13 +2199,14 @@ export function debounceSaveEskulToFirestore(
   records: Record<string, MonthEskulRecord>,
   masterSiswaEskul?: Record<string, EskulAnggota[]>,
   onStatusChange?: (status: CloudSyncStatus) => void,
-  delay: number = 1000
+  delay: number = 1000,
+  fiscalYear?: string
 ): boolean {
   if (!isValidSchoolId(schoolDocId)) {
     return rejectInvalidSchoolId('debounceSaveEskulToFirestore', schoolDocId);
   }
 
-  const pendingKey = `${schoolDocId}:eskul`;
+  const pendingKey = makeSyncKey(schoolDocId, 'eskul', fiscalYear);
   const existingPending = pendingSaves.get(pendingKey);
   if (existingPending) {
     clearTimeout(existingPending.timer);
@@ -1497,7 +2217,7 @@ export function debounceSaveEskulToFirestore(
   }
 
   const flush = async () => {
-    await saveEskulToFirestore(schoolDocId, records, masterSiswaEskul, onStatusChange);
+    await saveEskulToFirestore(schoolDocId, records, masterSiswaEskul, onStatusChange, fiscalYear);
   };
 
   const timer = setTimeout(async () => {
@@ -1507,6 +2227,7 @@ export function debounceSaveEskulToFirestore(
 
   pendingSaves.set(pendingKey, {
     schoolId: schoolDocId,
+    fiscalYear,
     timer,
     flush
   });
@@ -1515,7 +2236,8 @@ export function debounceSaveEskulToFirestore(
 }
 
 export async function fetchEskulFromFirestore(
-  schoolDocId: string
+  schoolDocId: string,
+  fiscalYear?: string
 ): Promise<{
   records: Record<string, MonthEskulRecord>;
   masterSiswaEskul?: Record<string, EskulAnggota[]>;
@@ -1528,7 +2250,25 @@ export async function fetchEskulFromFirestore(
   }
 
   try {
-    // 1. Coba baca dari eskul_data/{schoolDocId}
+    if (isValidFiscalYear(fiscalYear)) {
+      const yearEskulRef = getModuleDocRef(schoolDocId, 'eskul', fiscalYear);
+      const yearSnap = await getDoc(yearEskulRef);
+      if (yearSnap.exists()) {
+        const data = yearSnap.data();
+        if (data && (data.records || data.masterSiswaEskul)) {
+          return {
+            records: (data.records || {}) as Record<string, MonthEskulRecord>,
+            masterSiswaEskul: (data.masterSiswaEskul || {}) as Record<string, EskulAnggota[]>
+          };
+        }
+      }
+
+      const legacyYear = await resolveLegacyYear(schoolDocId);
+      if (fiscalYear !== legacyYear) {
+        return null;
+      }
+    }
+
     const eskulDocRef = doc(db, 'eskul_data', schoolDocId);
     const snap = await getDoc(eskulDocRef);
     if (snap.exists()) {
@@ -1541,7 +2281,6 @@ export async function fetchEskulFromFirestore(
       }
     }
 
-    // 2. Fallback baca dari schools/{schoolDocId}
     const schoolDocRef = doc(db, 'schools', schoolDocId);
     const schoolSnap = await getDoc(schoolDocRef);
     if (schoolSnap.exists()) {
@@ -1573,21 +2312,22 @@ export function subscribeToEskulData(
     records: Record<string, MonthEskulRecord>;
     masterSiswaEskul?: Record<string, EskulAnggota[]>;
   }) => void,
-  onStatusChange?: (status: CloudSyncStatus) => void
+  onStatusChange?: (status: CloudSyncStatus) => void,
+  fiscalYear?: string
 ) {
   if (!isValidSchoolId(schoolDocId)) {
     return () => {};
   }
-  const docRef = doc(db, 'eskul_data', schoolDocId);
+  const docRef = getModuleDocRef(schoolDocId, 'eskul', fiscalYear);
   return onSnapshot(
     docRef,
     (snap) => {
       if (snap.metadata.hasPendingWrites) return;
       if (snap.exists()) {
         const data = snap.data();
-        if (data && data.records) {
+        if (data && (data.records || data.masterSiswaEskul)) {
           onUpdate({
-            records: data.records as Record<string, MonthEskulRecord>,
+            records: (data.records || {}) as Record<string, MonthEskulRecord>,
             masterSiswaEskul: (data.masterSiswaEskul || {}) as Record<string, EskulAnggota[]>
           });
         }
@@ -1606,13 +2346,14 @@ export function subscribeToEskulData(
 }
 
 // ==========================================
-// SCHOOL METADATA FIREBASE SYNC
+// SCHOOL METADATA & UNIFIED MASTER DATA SYNC
 // ==========================================
 
 export async function saveSchoolMetadataToFirestore(
   schoolDocId: string,
   metadata: SchoolMetadata,
-  onStatusChange?: (status: CloudSyncStatus) => void
+  onStatusChange?: (status: CloudSyncStatus) => void,
+  fiscalYear?: string
 ): Promise<boolean> {
   if (!isValidSchoolId(schoolDocId)) {
     return rejectInvalidSchoolId('saveSchoolMetadataToFirestore', schoolDocId);
@@ -1622,12 +2363,12 @@ export async function saveSchoolMetadataToFirestore(
     return false;
   }
 
-  const metaHash = JSON.stringify(metadata);
+  const sharedMeta = extractSharedSchoolMetadata(metadata);
+  const yearMeta = extractYearScopedMetadata(metadata);
+
+  const metaHash = JSON.stringify(isValidFiscalYear(fiscalYear) ? sharedMeta : metadata);
   const metaKey = `${schoolDocId}_meta`;
-  if (lastSavedHashes.get(metaKey) === metaHash) {
-    if (onStatusChange) onStatusChange('synced');
-    return true;
-  }
+  const sharedUnchanged = lastSavedHashes.get(metaKey) === metaHash;
 
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     if (onStatusChange) onStatusChange('offline');
@@ -1637,13 +2378,20 @@ export async function saveSchoolMetadataToFirestore(
   if (onStatusChange) onStatusChange('syncing');
 
   try {
-    const docRef = doc(db, 'schools', schoolDocId);
-    const cleanMeta = sanitizeForFirestore({
-      metadata,
-      lastUpdated: serverTimestamp()
-    });
-    await setDoc(docRef, cleanMeta, { merge: true });
-    lastSavedHashes.set(metaKey, metaHash);
+    if (!sharedUnchanged) {
+      const docRef = doc(db, 'schools', schoolDocId);
+      const cleanMeta = sanitizeForFirestore({
+        metadata: isValidFiscalYear(fiscalYear) ? sharedMeta : metadata,
+        lastUpdated: serverTimestamp()
+      });
+      await setDoc(docRef, cleanMeta, { merge: true });
+      lastSavedHashes.set(metaKey, metaHash);
+    }
+
+    if (isValidFiscalYear(fiscalYear) && Object.keys(yearMeta).length > 0) {
+      await saveYearMetadataToFirestore(schoolDocId, fiscalYear, yearMeta, onStatusChange);
+    }
+
     if (onStatusChange) onStatusChange('synced');
     return true;
   } catch (err: any) {
@@ -1733,11 +2481,6 @@ export function subscribeToSchoolMetadata(
   );
 }
 
-// ==========================================
-// UNIFIED ALL MASTER DATA FIREBASE SYNC
-// (GURU, SISWA, PROFIL SEKOLAH, ESKUL)
-// ==========================================
-
 export async function saveAllMasterDataToFirestore(
   schoolDocId: string,
   payload: {
@@ -1746,7 +2489,8 @@ export async function saveAllMasterDataToFirestore(
     students?: MasterSiswa[];
     eskulList?: MasterEskul[];
   },
-  onStatusChange?: (status: CloudSyncStatus) => void
+  onStatusChange?: (status: CloudSyncStatus) => void,
+  fiscalYear?: string
 ): Promise<boolean> {
   if (!isValidSchoolId(schoolDocId)) {
     return rejectInvalidSchoolId('saveAllMasterDataToFirestore', schoolDocId);
@@ -1769,7 +2513,11 @@ export async function saveAllMasterDataToFirestore(
     };
 
     if (payload.metadata) {
-      updateObj.metadata = sanitizeForFirestore(payload.metadata);
+      updateObj.metadata = sanitizeForFirestore(
+        isValidFiscalYear(fiscalYear)
+          ? extractSharedSchoolMetadata(payload.metadata)
+          : payload.metadata
+      );
     }
     if (payload.teachers) {
       updateObj.teachers = sanitizeForFirestore(payload.teachers);
@@ -1781,12 +2529,21 @@ export async function saveAllMasterDataToFirestore(
       updateObj.eskulList = sanitizeForFirestore(payload.eskulList);
     }
 
-    // 1. Simpan ke koleksi utama schools/{schoolDocId}
     const schoolDocRef = doc(db, 'schools', schoolDocId);
     await setDoc(schoolDocRef, updateObj, { merge: true });
 
     if (payload.metadata) {
-      markSchoolFieldSynced(schoolDocId, 'metadata', payload.metadata);
+      markSchoolFieldSynced(
+        schoolDocId,
+        'metadata',
+        isValidFiscalYear(fiscalYear) ? extractSharedSchoolMetadata(payload.metadata) : payload.metadata
+      );
+      if (isValidFiscalYear(fiscalYear)) {
+        const yearMeta = extractYearScopedMetadata(payload.metadata);
+        if (Object.keys(yearMeta).length > 0) {
+          await saveYearMetadataToFirestore(schoolDocId, fiscalYear, yearMeta, onStatusChange);
+        }
+      }
     }
     if (payload.teachers) {
       markSchoolFieldSynced(schoolDocId, 'teachers', payload.teachers);
@@ -1798,7 +2555,6 @@ export async function saveAllMasterDataToFirestore(
       markSchoolFieldSynced(schoolDocId, 'eskulList', payload.eskulList);
     }
 
-    // 2. Simpan juga ke sub-koleksi spesifik agar kompatibel dengan listener tiap tab
     if (payload.teachers && payload.teachers.length > 0) {
       const teachersDocRef = doc(db, 'teachers_data', schoolDocId);
       await setDoc(

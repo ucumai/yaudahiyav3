@@ -18,7 +18,12 @@ import {
   CloudSyncStatus
 } from '../../lib/firebaseSync';
 import { useSchool } from '../../context/SchoolContext';
-import { writeLS } from '../../lib/schoolStorage';
+import {
+  readLS,
+  writeLS,
+  extractSharedSchoolMetadata,
+  extractYearScopedMetadata
+} from '../../lib/schoolStorage';
 import {
   FileSpreadsheet,
   Upload,
@@ -66,7 +71,7 @@ export const MasterExcelImportExportModal: React.FC<MasterExcelImportExportModal
   onUpdateEskul,
   onSuccessMessage
 }) => {
-  const { schoolId, readOnly } = useSchool();
+  const { schoolId, readOnly, fiscalYear } = useSchool();
   const [activeTab, setActiveTab] = useState<'import' | 'export' | 'template'>(() => (readOnly ? 'export' : 'import'));
 
   // Import State
@@ -157,10 +162,24 @@ export const MasterExcelImportExportModal: React.FC<MasterExcelImportExportModal
       const cleanData = validationReport.sanitizedData;
 
       try {
-        // 1. Update React Local States & per-school LocalStorage
+        // 1. Update React Local States & per-school LocalStorage (shared vs year-scoped)
         if (cleanData.metadata) {
           onUpdateMetadata(cleanData.metadata);
-          writeLS(schoolId, 'school_metadata', cleanData.metadata);
+          const prevShared = readLS<Record<string, any>>(schoolId, 'school_metadata', {});
+          writeLS(schoolId, 'school_metadata', {
+            ...prevShared,
+            ...extractSharedSchoolMetadata(cleanData.metadata)
+          });
+          const prevYearMeta = readLS<Record<string, any>>(schoolId, 'year_metadata', {}, fiscalYear);
+          writeLS(
+            schoolId,
+            'year_metadata',
+            {
+              ...prevYearMeta,
+              ...extractYearScopedMetadata(cleanData.metadata)
+            },
+            fiscalYear
+          );
         }
         if (cleanData.teachers && cleanData.teachers.length > 0) {
           onUpdateTeachers(cleanData.teachers);
@@ -175,7 +194,7 @@ export const MasterExcelImportExportModal: React.FC<MasterExcelImportExportModal
           writeLS(schoolId, 'master_eskul', cleanData.eskulList);
         }
 
-        // 2. Direct Save to Firebase Firestore Database
+        // 2. Direct Save to Firebase Firestore Database (isolated per fiscalYear)
         await saveAllMasterDataToFirestore(
           schoolId,
           {
@@ -184,7 +203,8 @@ export const MasterExcelImportExportModal: React.FC<MasterExcelImportExportModal
             students: cleanData.students,
             eskulList: cleanData.eskulList
           },
-          (status) => setCloudStatus(status)
+          (status) => setCloudStatus(status),
+          fiscalYear
         );
 
         setSubmitSuccess(true);

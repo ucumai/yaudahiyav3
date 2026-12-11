@@ -65,13 +65,17 @@ export const OpnamePersediaanView: React.FC<OpnamePersediaanViewProps> = ({
   barangList,
   teachers,
   metadata,
-  periodeText = 'FEBRUARI 2026',
-  tanggalCetak = '28 Februari 2026',
+  periodeText,
+  tanggalCetak,
   namaPengurusBarang = 'Nurhayati, S.Pd.',
   nipPengurusBarang = '198804152014032002',
   activeMonthIndex
 }) => {
-  const { schoolId } = useSchool();
+  const { schoolId, fiscalYear } = useSchool();
+  const activeYear = (metadata.tahunAnggaran || '').match(/(20\d{2})/)?.[1] || fiscalYear || '2026';
+  const resolvedPeriodeText = periodeText || (metadata.bulanTahun ? metadata.bulanTahun.toUpperCase() : `FEBRUARI ${activeYear}`);
+  const resolvedTanggalCetak = tanggalCetak || (metadata.bulanTahun ? `28 ${metadata.bulanTahun}` : `28 Februari ${activeYear}`);
+
   // Submenu filter kategori: 'ALL' (Semua), 'ATK' (Khusus ATK), 'ALKEB' (Khusus Alat Kebersihan)
   const [filterKategori, setFilterKategori] = useState<'ALL' | 'ATK' | 'ALKEB'>('ALL');
 
@@ -79,19 +83,24 @@ export const OpnamePersediaanView: React.FC<OpnamePersediaanViewProps> = ({
   const [showPrintSettings, setShowPrintSettings] = useState<boolean>(false);
   const [showOfficialEditor, setShowOfficialEditor] = useState<boolean>(false);
 
-  // State Pengaturan Cetak dengan persistensi LocalStorage per sekolah
+  // State Pengaturan Cetak dengan persistensi LocalStorage per sekolah & tahun anggaran
   const [printSettings, setPrintSettings] = useState<OpnamePrintSettings>(() => {
-    const saved = readLS<Partial<OpnamePrintSettings> | null>(schoolId, STORAGE_KEY, null);
+    const saved = readLS<Partial<OpnamePrintSettings> | null>(schoolId, STORAGE_KEY, null, fiscalYear);
     if (saved) {
       return { ...DEFAULT_OPNAME_PRINT_SETTINGS, ...saved };
     }
     return DEFAULT_OPNAME_PRINT_SETTINGS;
   });
 
+  useEffect(() => {
+    const saved = readLS<Partial<OpnamePrintSettings> | null>(schoolId, STORAGE_KEY, null, fiscalYear);
+    setPrintSettings(saved ? { ...DEFAULT_OPNAME_PRINT_SETTINGS, ...saved } : DEFAULT_OPNAME_PRINT_SETTINGS);
+  }, [schoolId, fiscalYear]);
+
   // State Override Dokumen (Periode, Tanggal, Pejabat)
-  const initialPejabat = resolvePejabatForMonth(metadata, tanggalCetak || periodeText, activeMonthIndex);
-  const [docPeriode, setDocPeriode] = useState<string>(periodeText);
-  const [docTanggal, setDocTanggal] = useState<string>(tanggalCetak);
+  const initialPejabat = resolvePejabatForMonth(metadata, resolvedTanggalCetak || resolvedPeriodeText, activeMonthIndex);
+  const [docPeriode, setDocPeriode] = useState<string>(resolvedPeriodeText);
+  const [docTanggal, setDocTanggal] = useState<string>(resolvedTanggalCetak);
   const [docNamaPengurus, setDocNamaPengurus] = useState<string>(namaPengurusBarang);
   const [docNipPengurus, setDocNipPengurus] = useState<string>(nipPengurusBarang);
   const [docNamaBendahara, setDocNamaBendahara] = useState<string>(initialPejabat.bendahara || 'Siti Aminah, S.Pd.');
@@ -101,12 +110,12 @@ export const OpnamePersediaanView: React.FC<OpnamePersediaanViewProps> = ({
 
   // Sinkronisasi bila props awal berubah
   useEffect(() => {
-    if (periodeText) setDocPeriode(periodeText);
-  }, [periodeText]);
+    setDocPeriode(resolvedPeriodeText);
+  }, [resolvedPeriodeText]);
 
   useEffect(() => {
-    if (tanggalCetak) setDocTanggal(tanggalCetak);
-  }, [tanggalCetak]);
+    setDocTanggal(resolvedTanggalCetak);
+  }, [resolvedTanggalCetak]);
 
   useEffect(() => {
     if (namaPengurusBarang) setDocNamaPengurus(namaPengurusBarang);
@@ -124,14 +133,14 @@ export const OpnamePersediaanView: React.FC<OpnamePersediaanViewProps> = ({
   const updatePrintSettings = (updates: Partial<OpnamePrintSettings>) => {
     setPrintSettings((prev) => {
       const next = { ...prev, ...updates };
-      writeLS(schoolId, STORAGE_KEY, next);
+      writeLS(schoolId, STORAGE_KEY, next, fiscalYear);
       return next;
     });
   };
 
   const handleResetPrintSettings = () => {
     setPrintSettings(DEFAULT_OPNAME_PRINT_SETTINGS);
-    writeLS(schoolId, STORAGE_KEY, DEFAULT_OPNAME_PRINT_SETTINGS);
+    writeLS(schoolId, STORAGE_KEY, DEFAULT_OPNAME_PRINT_SETTINGS, fiscalYear);
   };
 
   // Helper identifikasi kategori barang persediaan
@@ -743,7 +752,7 @@ export const OpnamePersediaanView: React.FC<OpnamePersediaanViewProps> = ({
                       value={docPeriode}
                       onChange={(e) => setDocPeriode(e.target.value)}
                       className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-900 focus:bg-white focus:border-indigo-500"
-                      placeholder="Contoh: FEBRUARI 2026"
+                      placeholder={`Contoh: FEBRUARI ${activeYear}`}
                     />
                   </div>
 
@@ -754,7 +763,7 @@ export const OpnamePersediaanView: React.FC<OpnamePersediaanViewProps> = ({
                       value={docTanggal}
                       onChange={(e) => setDocTanggal(e.target.value)}
                       className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs text-slate-900 focus:bg-white focus:border-indigo-500"
-                      placeholder="Contoh: 28 Februari 2026"
+                      placeholder={`Contoh: 28 Februari ${activeYear}`}
                     />
                   </div>
 
@@ -988,7 +997,7 @@ export const OpnamePersediaanView: React.FC<OpnamePersediaanViewProps> = ({
                       {idx + 1}
                     </td>
                     <td className={`border border-slate-900 ${densityStyles.cellPadding} text-center font-mono`}>
-                      {item.tanggalBelanja || '06-02-2026'}
+                      {item.tanggalBelanja || `06-02-${activeYear}`}
                     </td>
                     <td className={`border border-slate-900 ${densityStyles.cellPadding} text-center font-mono text-slate-700`}>
                       {item.kodeKegiatan || '06.05.08.'}

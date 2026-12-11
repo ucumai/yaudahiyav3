@@ -398,13 +398,13 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
     return data;
   }, [monthlyStore, activeMonthIndex, data]);
 
-  const { schoolId, readOnly } = useSchool();
+  const { schoolId, readOnly, fiscalYear } = useSchool();
   const [groupPrefs, setGroupPrefs] = useState<KombelGroupPrefs>(() => {
     const raw = readLS<KombelGroupPrefs>(schoolId, 'kombel_group_prefs_v1', {
       splitTxIds: [],
       manualGroups: [],
       sessionSplits: {}
-    });
+    }, fiscalYear);
     return {
       splitTxIds: Array.isArray(raw?.splitTxIds) ? raw.splitTxIds : [],
       manualGroups: Array.isArray(raw?.manualGroups) ? raw.manualGroups : [],
@@ -412,19 +412,19 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
     };
   });
 
-  // Reset groupPrefs saat berpindah sekolah
+  // Reset groupPrefs saat berpindah sekolah atau tahun anggaran
   useEffect(() => {
     const raw = readLS<KombelGroupPrefs>(schoolId, 'kombel_group_prefs_v1', {
       splitTxIds: [],
       manualGroups: [],
       sessionSplits: {}
-    });
+    }, fiscalYear);
     setGroupPrefs({
       splitTxIds: Array.isArray(raw?.splitTxIds) ? raw.splitTxIds : [],
       manualGroups: Array.isArray(raw?.manualGroups) ? raw.manualGroups : [],
       sessionSplits: raw?.sessionSplits && typeof raw.sessionSplits === 'object' ? raw.sessionSplits : {}
     });
-  }, [schoolId]);
+  }, [schoolId, fiscalYear]);
 
   const updateGroupPrefs = (next: KombelGroupPrefs) => {
     const normalized: KombelGroupPrefs = {
@@ -433,7 +433,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
       sessionSplits: next.sessionSplits && typeof next.sessionSplits === 'object' ? next.sessionSplits : {}
     };
     setGroupPrefs(normalized);
-    writeLS(schoolId, 'kombel_group_prefs_v1', normalized);
+    writeLS(schoolId, 'kombel_group_prefs_v1', normalized, fiscalYear);
   };
 
   // Transaksi BKU/RKAS yang memiliki tag 'Komunitas Belajar' atau kata kunci Kombel
@@ -587,8 +587,10 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
     setSelectedTxId('manual');
   }, [activeMonthIndex]);
 
-  // Helper default dates for the active month
-  const defaultYear = '2026';
+  // Helper default dates for the active month & fiscalYear
+  const defaultYear = (metadata.tahunAnggaran || '').match(/(20\d{2})/)?.[1] || fiscalYear || '2026';
+  const defaultYearNum = parseInt(defaultYear, 10) || 2026;
+  const defaultTp = `${defaultYearNum - 1}/${defaultYearNum}`;
   const defaultMonthStr = String(activeMonthIndex).padStart(2, '0');
   const defaultDateStr = `${defaultYear}-${defaultMonthStr}-14`;
   const defaultTglSuratStr = `${defaultYear}-${defaultMonthStr}-10`;
@@ -597,8 +599,8 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
   const [kegiatan, setKegiatan] = useState(
     'Pekan Pembinaan Rutin Pendidik dan Tenaga Kependidikan (Komunitas Belajar)'
   );
-  const [tp, setTp] = useState('2025/2026');
-  const [tahunProg, setTahunProg] = useState('2026');
+  const [tp, setTp] = useState(defaultTp);
+  const [tahunProg, setTahunProg] = useState(defaultYear);
   const [tanggal, setTanggal] = useState(defaultDateStr);
   const [waktu, setWaktu] = useState('12.30 – 14.45 WIB');
   const [tempat, setTempat] = useState(`Ruang Guru ${metadata.namaSekolah || 'SD Negeri Singgasana'}`);
@@ -610,7 +612,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
   );
 
   // 2. Surat Undangan Form State
-  const [nomor, setNomor] = useState(`421.2/015-SD/${defaultMonthStr}/2026`);
+  const [nomor, setNomor] = useState(`421.2/015-SD/${defaultMonthStr}/${defaultYear}`);
   const [kota, setKota] = useState(metadata.desaKecamatan || 'Ciseeng');
   const [tglSurat, setTglSurat] = useState(defaultTglSuratStr);
   const [lampiran, setLampiran] = useState('1 (satu) lembar');
@@ -790,7 +792,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
 
   // Kombel Store per Transaksi & Sinkronisasi Cloud Firestore
   const [kombelStore, setKombelStore] = useState<Record<string, KombelDocRecord>>(() => {
-    const raw = readLS<Record<string, KombelDocRecord>>(schoolId, 'kombel_store_v2', {});
+    const raw = readLS<Record<string, KombelDocRecord>>(schoolId, 'kombel_store_v2', {}, fiscalYear);
     return raw && typeof raw === 'object' ? raw : {};
   });
   const [isSavingFirebase, setIsSavingFirebase] = useState(false);
@@ -846,7 +848,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
     sessionCount: number = 1
   ): KombelDocRecord => {
     const mm = String(activeMonthIndex).padStart(2, '0');
-    let cleanTanggal = `2026-${mm}-14`;
+    let cleanTanggal = `${defaultYear}-${mm}-14`;
     if (tx && tx.tanggal) {
       const parts = tx.tanggal.split('-');
       if (parts.length === 3) {
@@ -857,7 +859,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
     if (sessionIndex > 1) {
       const dParts = cleanTanggal.split('-');
       if (dParts.length === 3) {
-        const yNum = parseInt(dParts[0], 10) || 2026;
+        const yNum = parseInt(dParts[0], 10) || defaultYearNum;
         const mNum = parseInt(dParts[1], 10) || activeMonthIndex;
         const dNum = parseInt(dParts[2], 10) || 1;
         const maxDay = new Date(yNum, mNum, 0).getDate();
@@ -869,7 +871,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
       }
     }
 
-    let cleanTglSurat = `2026-${mm}-10`;
+    let cleanTglSurat = `${defaultYear}-${mm}-10`;
     const tParts = cleanTanggal.split('-');
     if (tParts.length === 3) {
       const dayVal = parseInt(tParts[2], 10) || 10;
@@ -880,8 +882,8 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
     const baseNo = tx && tx.no_bku && tx.no_bku !== '-' ? tx.no_bku : '015';
     const cleanNomor =
       sessionCount > 1
-        ? `421.2/${baseNo}.${sessionIndex}-SD/${mm}/2026`
-        : `421.2/${baseNo}-SD/${mm}/2026`;
+        ? `421.2/${baseNo}.${sessionIndex}-SD/${mm}/${defaultYear}`
+        : `421.2/${baseNo}-SD/${mm}/${defaultYear}`;
 
     const blankPejabat = resolvePejabatForMonth(metadata, cleanTanggal || cleanTglSurat, activeMonthIndex);
     const blankKepName = blankPejabat.kepalaSekolah || metadata.kepalaSekolah || '';
@@ -892,8 +894,8 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
       status: 'draft',
       isFilled: false,
       kegiatan: '',
-      tp: '2025/2026',
-      tahunProg: '2026',
+      tp: defaultTp,
+      tahunProg: defaultYear,
       tanggal: cleanTanggal,
       waktu: '12.30 – 14.45 WIB',
       tempat: metadata.namaSekolah ? `Ruang Guru ${metadata.namaSekolah}` : 'Ruang Pertemuan / Guru',
@@ -997,14 +999,14 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
 
   const applyRecordToForm = (rec: KombelDocRecord) => {
     setKegiatan(rec.kegiatan || '');
-    setTp(rec.tp || '2025/2026');
-    setTahunProg(rec.tahunProg || '2026');
+    setTp(rec.tp || defaultTp);
+    setTahunProg(rec.tahunProg || defaultYear);
     setTanggal(rec.tanggal || `${defaultYear}-${defaultMonthStr}-14`);
     setWaktu(rec.waktu || '12.30 – 14.45 WIB');
     setTempat(rec.tempat || (metadata.namaSekolah ? `Ruang Guru ${metadata.namaSekolah}` : 'Ruang Pertemuan / Guru'));
     setAlamatTempat(rec.alamatTempat || metadata.alamatLengkap || '');
     setMateri(rec.materi || '');
-    setNomor(rec.nomor || `421.2/015-SD/${defaultMonthStr}/2026`);
+    setNomor(rec.nomor || `421.2/015-SD/${defaultMonthStr}/${defaultYear}`);
     setKota(rec.kota || metadata.desaKecamatan || 'Ciseeng');
     setTglSurat(rec.tglSurat || `${defaultYear}-${defaultMonthStr}-10`);
     setLampiran(rec.lampiran || '1 (satu) lembar');
@@ -1095,7 +1097,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
       if (anyChanged) {
         kombelStoreRef.current = merged;
         setKombelStore(merged);
-        writeLS(schoolId, 'kombel_store_v2', merged);
+        writeLS(schoolId, 'kombel_store_v2', merged, fiscalYear);
 
         // Pulihkan jumlah sesi dari data cloud jika belum tersimpan di preferensi lokal
         setGroupPrefs((prev) => {
@@ -1116,7 +1118,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
           });
           if (!prefsChanged) return prev;
           const updatedPrefs = { ...prev, sessionSplits: nextSessionSplits };
-          writeLS(schoolId, 'kombel_group_prefs_v1', updatedPrefs);
+          writeLS(schoolId, 'kombel_group_prefs_v1', updatedPrefs, fiscalYear);
           return updatedPrefs;
         });
 
@@ -1141,9 +1143,14 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
       }
     };
 
+    const localInitial = readLS<Record<string, KombelDocRecord>>(schoolId, 'kombel_store_v2', {}, fiscalYear);
+    const safeLocal = localInitial && typeof localInitial === 'object' ? localInitial : {};
+    kombelStoreRef.current = safeLocal;
+    setKombelStore(safeLocal);
+
     const fetchCloud = async () => {
       try {
-        const cloudData = await fetchKombelFromFirestore(schoolId);
+        const cloudData = await fetchKombelFromFirestore(schoolId, fiscalYear);
         if (cloudData && Object.keys(cloudData).length > 0 && !isCancelled) {
           applyRemoteKombelRecords(cloudData, true);
         }
@@ -1157,14 +1164,16 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
       schoolId,
       (remoteRecords) => {
         applyRemoteKombelRecords(remoteRecords, false);
-      }
+      },
+      undefined,
+      fiscalYear
     );
 
     return () => {
       isCancelled = true;
       unsubscribe();
     };
-  }, [schoolId]);
+  }, [schoolId, fiscalYear]);
 
   // When activeMonthIndex changes, load that month's manual Kombel or blank
   useEffect(() => {
@@ -1191,7 +1200,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
         [prevKey]: prevFormData
       };
       setKombelStore(updatedStore);
-      writeLS(schoolId, 'kombel_store_v2', updatedStore);
+      writeLS(schoolId, 'kombel_store_v2', updatedStore, fiscalYear);
     }
 
     // 2. Berpindah ke Kombel yang baru
@@ -1243,7 +1252,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
       [key]: currentRec
     };
     setKombelStore(updated);
-    writeLS(schoolId, 'kombel_store_v2', updated);
+    writeLS(schoolId, 'kombel_store_v2', updated, fiscalYear);
     setKombelSaveFeedback({
       type: 'draft',
       message: 'Draft untuk Kombel ini berhasil disimpan di memori lokal perangkat.'
@@ -1266,7 +1275,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
       [key]: currentRec
     };
     setKombelStore(updated);
-    writeLS(schoolId, 'kombel_store_v2', updated);
+    writeLS(schoolId, 'kombel_store_v2', updated, fiscalYear);
 
     setIsSavingFirebase(true);
     setKombelSaveFeedback({
@@ -1275,7 +1284,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
     });
 
     try {
-      const success = await saveKombelRecordToFirestore(schoolId, key, currentRec);
+      const success = await saveKombelRecordToFirestore(schoolId, key, currentRec, undefined, fiscalYear);
       if (success) {
         setKombelSaveFeedback({
           type: 'synced',
@@ -1315,7 +1324,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
         activeKombelGroup?.memberIds.forEach((mid) => {
           delete next[mid];
         });
-        writeLS(schoolId, 'kombel_store_v2', next);
+        writeLS(schoolId, 'kombel_store_v2', next, fiscalYear);
         return next;
       });
       setKombelSaveFeedback({
@@ -1359,7 +1368,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
         }
       };
       setKombelStore(updatedStore);
-      writeLS(schoolId, 'kombel_store_v2', updatedStore);
+      writeLS(schoolId, 'kombel_store_v2', updatedStore, fiscalYear);
     }
 
     const nextSplits = { ...(groupPrefs.sessionSplits || {}) };
@@ -1410,7 +1419,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
       };
       const nextStore = { ...kombelStore, [memberIds[0]]: migrated };
       setKombelStore(nextStore);
-      writeLS(schoolId, 'kombel_store_v2', nextStore);
+      writeLS(schoolId, 'kombel_store_v2', nextStore, fiscalYear);
     }
 
     const nextSplit = Array.from(new Set([...groupPrefs.splitTxIds, ...memberIds]));
@@ -1463,7 +1472,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
         }
       };
       setKombelStore(nextStore);
-      writeLS(schoolId, 'kombel_store_v2', nextStore);
+      writeLS(schoolId, 'kombel_store_v2', nextStore, fiscalYear);
     }
 
     const nextSplit = groupPrefs.splitTxIds.filter((id) => !combinedSet.has(id));
@@ -1504,22 +1513,22 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
     if (window.confirm('Kembalikan semua isian dokumen ke contoh awal?')) {
       const mm = String(activeMonthIndex).padStart(2, '0');
       setKegiatan('Pekan Pembinaan Rutin Pendidik dan Tenaga Kependidikan (Komunitas Belajar)');
-      setTp('2025/2026');
-      setTahunProg('2026');
-      setTanggal(`2026-${mm}-14`);
+      setTp(defaultTp);
+      setTahunProg(defaultYear);
+      setTanggal(`${defaultYear}-${mm}-14`);
       setWaktu('12.30 – 14.45 WIB');
       setTempat(metadata.namaSekolah ? `Ruang Guru ${metadata.namaSekolah}` : 'Ruang Pertemuan / Guru');
       setAlamatTempat(metadata.alamatLengkap || 'Alamat Satuan Pendidikan');
       setMateri('Implementasi Kurikulum Merdeka & Penguatan Komunitas Belajar (Kombel)');
-      setNomor(`421.2/015-SD/${mm}/2026`);
+      setNomor(`421.2/015-SD/${mm}/${defaultYear}`);
       setKota(metadata.desaKecamatan || 'Ciseeng');
-      setTglSurat(`2026-${mm}-10`);
+      setTglSurat(`${defaultYear}-${mm}-10`);
       setLampiran('1 (satu) lembar');
       setHal('Undangan');
       setKepada(metadata.namaSekolah ? `Yth. Dewan Guru ${metadata.namaSekolah}` : 'Yth. Dewan Guru Satuan Pendidikan');
       setDasar('Program Tahunan {sekolah} tentang Pengembangan Kompetensi dan Profesionalitas Pendidik dan Kependidikan Tahun {tahunProg}\nKurikulum Operasional Satuan Pendidikan (KOSP) Tahun Pelajaran {tp}');
       setBawa('Laptop\nBuku Notula Rapat\nBuku Administrasi Kelas\nBuku Catatan Pribadi');
-      const manualPejabat = resolvePejabatForMonth(metadata, `2026-${mm}-14`, activeMonthIndex);
+      const manualPejabat = resolvePejabatForMonth(metadata, `${defaultYear}-${mm}-14`, activeMonthIndex);
       const manualKepName = manualPejabat.kepalaSekolah || metadata.kepalaSekolah || '';
       const manualKepNip = manualPejabat.nipKepalaSekolah || metadata.nipKepalaSekolah || '';
       setAcaraList([
@@ -1528,7 +1537,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
         { jam: '13.15 – 14.30', agenda: 'Penyampaian Materi : {materi}', narasumber: teachers.length > 0 ? teachers[0].nama : (manualKepName || 'Narasumber / Fasilitator') },
         { jam: '14.30 – 14.45', agenda: 'Penutup & Tindak Lanjut', narasumber: teachers.length > 1 ? teachers[1].nama : (teachers.length > 0 ? teachers[0].nama : 'Panitia Kombel') }
       ]);
-      setPegawaiList(buildPegawaiFromMaster(teachers, metadata, `2026-${mm}-14`));
+      setPegawaiList(buildPegawaiFromMaster(teachers, metadata, `${defaultYear}-${mm}-14`));
       setKepsek(manualKepName);
       setKepPangkat(manualKepName ? 'Pembina / Kepala Sekolah' : '');
       setKepNip(manualKepNip);
@@ -2344,7 +2353,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
 
       setDokumentasiList(updatedList);
       setKombelStore(nextStore);
-      writeLS(schoolId, 'kombel_store_v2', nextStore);
+      writeLS(schoolId, 'kombel_store_v2', nextStore, fiscalYear);
       setKombelSaveFeedback({
         type: 'draft',
         message:
@@ -3221,7 +3230,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
               <span>Selected Months (Pilih Bulan BKU / SPJ):</span>
             </div>
             <span className="text-[11px] text-slate-500 font-mono">
-              Bulan Terpilih: <strong className="text-emerald-700 font-bold">{activeMonthName} 2026</strong>
+              Bulan Terpilih: <strong className="text-emerald-700 font-bold">{activeMonthName} {defaultYear}</strong>
             </span>
           </div>
           <div className="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-12 gap-1.5">
@@ -3274,7 +3283,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
                   Pilih Transaksi Komunitas Belajar (Kombel)
                 </span>
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold border border-emerald-300">
-                  {activeMonthName} 2026 ({kombelGroups.length} kegiatan · {kombelTransactions.length} BKU)
+                  {activeMonthName} {defaultYear} ({kombelGroups.length} kegiatan · {kombelTransactions.length} BKU)
                 </span>
                 {/* Status Mode Badge: Tersimpan di Firebase vs Draft vs Belum Diisi */}
                 {currentKombelStatus === 'synced' ? (
@@ -3359,7 +3368,7 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
                   : '[⚪ Belum Diisi]';
               return (
                 <option value="manual">
-                  {tag} Input Manual / Bebas ({activeMonthName} 2026)
+                  {tag} Input Manual / Bebas ({activeMonthName} {defaultYear})
                 </option>
               );
             })()}

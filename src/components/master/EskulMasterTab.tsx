@@ -820,7 +820,8 @@ export const EskulMasterTab: React.FC<EskulMasterTabProps> = ({
   onUpdateEskul,
   onNavigateToSpj
 }) => {
-  const { readOnly } = useSchool();
+  const { readOnly, fiscalYear } = useSchool();
+  const activeYear = (metadata.tahunAnggaran || '').match(/(20\d{2})/)?.[1] || fiscalYear || '2026';
   const [searchTerm, setSearchTerm] = useState('');
   const [kategoriFilter, setKategoriFilter] = useState<string>('all');
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -844,7 +845,7 @@ export const EskulMasterTab: React.FC<EskulMasterTabProps> = ({
     capaian: string;
   }>({
     namaKegiatan: '',
-    tanggalPelaksanaan: '2026-02-15',
+    tanggalPelaksanaan: `${activeYear}-02-15`,
     tingkat: 'Kecamatan',
     capaian: ''
   });
@@ -907,7 +908,7 @@ export const EskulMasterTab: React.FC<EskulMasterTabProps> = ({
         volume: 4,
         satuan: 'orang / hari',
         hargaSatuan: 75000,
-        tanggal: '25-02-2026'
+        tanggal: `25-02-${activeYear}`
       };
     }
 
@@ -951,7 +952,7 @@ export const EskulMasterTab: React.FC<EskulMasterTabProps> = ({
       volume: 4,
       satuan: 'orang / hari',
       hargaSatuan: Number(eskul.honorPerKegiatan) || 75000,
-      tanggal: '25-02-2026'
+      tanggal: `25-02-${activeYear}`
     };
   };
 
@@ -1302,7 +1303,7 @@ export const EskulMasterTab: React.FC<EskulMasterTabProps> = ({
     setManagingPrestasiEskul(updatedEskul);
     setNewPrestasi({
       namaKegiatan: '',
-      tanggalPelaksanaan: '2026-02-15',
+      tanggalPelaksanaan: `${activeYear}-02-15`,
       tingkat: 'Kecamatan',
       capaian: ''
     });
