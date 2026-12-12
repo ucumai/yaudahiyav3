@@ -22,7 +22,7 @@ import {
 import { useSchool } from '../../context/SchoolContext';
 import { readLS, writeLS } from '../../lib/schoolStorage';
 import { formatRupiah } from '../SummaryCards';
-import { PrintConfigToolbar } from '../common/PrintConfigToolbar';
+import { PrintConfigToolbar, PrintSettings } from '../common/PrintConfigToolbar';
 import { terbilang } from '../../utils/terbilang';
 import { resolvePejabatForMonth } from '../../utils/pejabatHelper';
 import {
@@ -299,6 +299,13 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
   const [aiSuccessMessage, setAiSuccessMessage] = useState<string | null>(null);
   const [isUploadingFoto, setIsUploadingFoto] = useState<boolean>(false);
   const [fotoUploadError, setFotoUploadError] = useState<string | null>(null);
+  const [printSettings, setPrintSettings] = useState<PrintSettings | null>(null);
+  const isCompactPrintTable = Boolean(printSettings?.compactTable);
+
+  const sheetBaseClass =
+    'bg-white p-8 sm:p-12 shadow-sm rounded-xl max-w-3xl mx-auto min-h-[1050px] print:block print:w-full print:max-w-none print:min-h-0 print:h-auto print:shadow-none print:rounded-none print:m-0 print:p-0 print:overflow-visible';
+  const sheetFlexClass = `${sheetBaseClass} flex flex-col justify-between`;
+  const sheetPageBreakClass = 'print:page-break-after-always print:break-after-page print-page-break';
 
   // Month Selection State (Pilihan Bulan Aktif 1 - 12)
   const [selectedMonthIndex, setSelectedMonthIndex] = useState<number>(() => {
@@ -1740,7 +1747,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
   }, [metadata.desaKecamatan, metadata.kabupatenKota]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 print:space-y-0">
       {/* Alert Notification if any */}
       {aiSuccessMessage && (
         <div className="bg-emerald-500/10 border border-emerald-500/40 text-emerald-800 px-4 py-3 rounded-xl flex items-center gap-3 text-sm no-print">
@@ -2895,7 +2902,11 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
       {/* ========================================================= */}
       {/* DOCUMENT PREVIEW & PRINT SECTION (SCROLLABLE VIEWPORT)     */}
       {/* ========================================================= */}
-      <PrintConfigToolbar title="Pengaturan Margin & Cetak LPJ Perbaikan Sapras" />
+      <PrintConfigToolbar
+        title="Pengaturan Margin & Cetak LPJ Perbaikan Sapras"
+        defaultSettings={{ marginTop: 15, marginBottom: 15, marginLeft: 18, marginRight: 18 }}
+        onSettingsChange={setPrintSettings}
+      />
       <div className="relative border border-slate-300 dark:border-slate-800 rounded-2xl bg-slate-200/80 dark:bg-slate-950 p-2 sm:p-5 shadow-inner print:p-0 print:border-none print:bg-white print:shadow-none">
         {/* Sticky Preview Control Header */}
         <div className="sticky top-2 z-30 mb-4 bg-slate-900/95 backdrop-blur-md text-white px-4 py-2.5 rounded-xl border border-slate-700 shadow-xl flex flex-wrap items-center justify-between gap-3 no-print">
@@ -2983,8 +2994,11 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
           <div className="space-y-8 print:space-y-0 text-black font-serif">
 
             {/* HALAMAN 1: COVER PROPOSAL */}
-            <div id="page-cover" className="bg-white p-8 sm:p-12 shadow-sm rounded-xl max-w-3xl mx-auto min-h-[1050px] flex flex-col justify-between items-center text-center print:shadow-none print:rounded-none print:m-0 print:p-0 print:min-h-screen print:page-break-after-always">
-              <div className="w-full pt-10">
+            <div
+              id="page-cover"
+              className={`bg-white p-8 sm:p-12 shadow-sm rounded-xl max-w-3xl mx-auto min-h-[1050px] flex flex-col justify-between items-center text-center print:flex print:flex-col print:justify-between print:items-center print:text-center print:w-full print:max-w-none print:min-h-[88vh] print:max-h-[95vh] print:h-auto print:shadow-none print:rounded-none print:m-0 print:p-0 print:overflow-hidden ${sheetPageBreakClass}`}
+            >
+              <div className="w-full pt-10 print:pt-4">
                 <h1 className="text-3xl font-bold tracking-wider mb-3 uppercase">PROPOSAL</h1>
                 <h2 className="text-2xl font-bold uppercase tracking-wide text-slate-900">
                   {config.temaPerbaikan}
@@ -2992,12 +3006,12 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
               </div>
 
               {/* Logo Daerah / Lambang Sekolah dari Data Master (Presisi Center, Tanpa Border) */}
-              <div className="w-full flex items-center justify-center my-8">
+              <div className="w-full flex items-center justify-center my-8 print:my-4">
                 {metadata.logoUrl ? (
                   <img
                     src={metadata.logoUrl}
                     alt="Logo Satuan Pendidikan"
-                    className="w-44 h-44 object-contain mx-auto block"
+                    className="w-44 h-44 print:w-40 print:h-40 object-contain mx-auto block"
                     referrerPolicy="no-referrer"
                   />
                 ) : (
@@ -3010,7 +3024,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                 )}
               </div>
 
-              <div className="w-full pb-10">
+              <div className="w-full pb-10 print:pb-2">
                 <h3 className="text-xl font-bold uppercase tracking-wider">{namaSekolah}</h3>
                 {desaKecamatan && (
                   <p className="text-base font-bold uppercase tracking-wide mt-1">
@@ -3031,7 +3045,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
             </div>
 
             {/* HALAMAN 2: DAFTAR ISI */}
-            <div id="page-daftar-isi" className="bg-white p-8 sm:p-12 shadow-sm rounded-xl max-w-3xl mx-auto min-h-[1050px] flex flex-col justify-between print:shadow-none print:rounded-none print:m-0 print:p-0 print:min-h-screen print:page-break-after-always">
+            <div id="page-daftar-isi" className={`${sheetFlexClass} ${sheetPageBreakClass}`}>
               <div>
                 <h2 className="text-center text-xl font-bold uppercase tracking-wider mb-10">DAFTAR ISI</h2>
 
@@ -3090,7 +3104,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
             </div>
 
             {/* HALAMAN 3: KATA PENGANTAR */}
-            <div id="page-kata-pengantar" className="bg-white p-8 sm:p-12 shadow-sm rounded-xl max-w-3xl mx-auto min-h-[1050px] flex flex-col justify-between print:shadow-none print:rounded-none print:m-0 print:p-0 print:min-h-screen print:page-break-after-always">
+            <div id="page-kata-pengantar" className={`${sheetFlexClass} ${sheetPageBreakClass}`}>
               <div>
                 <h2 className="text-center text-xl font-bold uppercase tracking-wider mb-8">Kata Pengantar</h2>
 
@@ -3115,7 +3129,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                 </div>
               </div>
 
-              <div>
+              <div className="break-inside-avoid print:break-inside-avoid">
                 <div className="flex justify-end mt-8">
                   <div className="text-center w-64 text-sm sm:text-base">
                     <p>{kotaSurat}, {tglSuratFormatted}</p>
@@ -3130,7 +3144,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
             </div>
 
             {/* HALAMAN 4: SURAT PENGANTAR PROPOSAL */}
-            <div id="page-surat-pengantar" className="bg-white p-8 sm:p-12 shadow-sm rounded-xl max-w-3xl mx-auto min-h-[1050px] flex flex-col justify-between print:shadow-none print:rounded-none print:m-0 print:p-0 print:min-h-screen print:page-break-after-always">
+            <div id="page-surat-pengantar" className={`${sheetFlexClass} ${sheetPageBreakClass}`}>
               <div>
                 {/* KOP RESMI DINAS MENGGUNAKAN DATA MASTER */}
                 <KopSuratDokumen metadata={metadata} />
@@ -3155,8 +3169,8 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                 </div>
               </div>
 
-              <div>
-                <div className="flex justify-between items-end mt-12 text-sm sm:text-base">
+              <div className="break-inside-avoid print:break-inside-avoid">
+                <div className="flex justify-between items-end mt-12 print:mt-10 text-sm sm:text-base">
                   <div className="text-xs text-slate-700">
                     <p className="font-semibold underline">Tembusan disampaikan kepada Yth,</p>
                     <ol className="list-decimal pl-4 mt-1">
@@ -3178,7 +3192,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
             </div>
 
             {/* HALAMAN 5: SURAT PERMOHONAN PERBAIKAN */}
-            <div id="page-surat-permohonan" className="bg-white p-8 sm:p-12 shadow-sm rounded-xl max-w-3xl mx-auto min-h-[1050px] flex flex-col justify-between print:shadow-none print:rounded-none print:m-0 print:p-0 print:min-h-screen print:page-break-after-always">
+            <div id="page-surat-permohonan" className={`${sheetFlexClass} ${sheetPageBreakClass}`}>
               <div>
                 {/* KOP RESMI MENGGUNAKAN DATA MASTER */}
                 <KopSuratDokumen metadata={metadata} />
@@ -3216,7 +3230,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                 </div>
               </div>
 
-              <div>
+              <div className="break-inside-avoid print:break-inside-avoid">
                 <div className="flex justify-end mt-8 text-sm sm:text-base">
                   <div className="text-center w-60">
                     <p>{kotaSurat}, {tglSuratFormatted}</p>
@@ -3231,7 +3245,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
             </div>
 
             {/* HALAMAN 6: BAB I PENDAHULUAN */}
-            <div id="page-bab1" className="bg-white p-8 sm:p-12 shadow-sm rounded-xl max-w-3xl mx-auto min-h-[1050px] flex flex-col justify-between print:shadow-none print:rounded-none print:m-0 print:p-0 print:min-h-screen print:page-break-after-always">
+            <div id="page-bab1" className={`${sheetFlexClass} ${sheetPageBreakClass}`}>
               <div>
                 <div className="text-center mb-8">
                   <h3 className="text-lg font-bold uppercase">BAB I</h3>
@@ -3252,11 +3266,11 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                 </div>
               </div>
 
-              <div className="text-right text-xs text-slate-400 font-sans">6</div>
+              <div className="text-right text-xs text-slate-400 font-sans mt-6">6</div>
             </div>
 
             {/* HALAMAN 7 & 8: BAB II TUJUAN */}
-            <div id="page-bab2" className="bg-white p-8 sm:p-12 shadow-sm rounded-xl max-w-3xl mx-auto min-h-[1050px] flex flex-col justify-between print:shadow-none print:rounded-none print:m-0 print:p-0 print:min-h-screen print:page-break-after-always">
+            <div id="page-bab2" className={`${sheetFlexClass} ${sheetPageBreakClass}`}>
               <div>
                 <div className="text-center mb-8">
                   <h3 className="text-lg font-bold uppercase">BAB II</h3>
@@ -3296,11 +3310,11 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                 </div>
               </div>
 
-              <div className="text-right text-xs text-slate-400 font-sans">7</div>
+              <div className="text-right text-xs text-slate-400 font-sans mt-6">7</div>
             </div>
 
             {/* HALAMAN 9: BAB III MAKSUD DAN TUJUAN (SESUAI PERMINTAAN KETAT USER) */}
-            <div id="page-bab3" className="bg-white p-8 sm:p-12 shadow-sm rounded-xl max-w-3xl mx-auto min-h-[1050px] flex flex-col justify-between print:shadow-none print:rounded-none print:m-0 print:p-0 print:min-h-screen print:page-break-after-always">
+            <div id="page-bab3" className={`${sheetFlexClass} ${sheetPageBreakClass}`}>
               <div>
                 <div className="text-center mb-10">
                   <h3 className="text-lg font-bold uppercase">BAB III</h3>
@@ -3338,11 +3352,11 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                 </div>
               </div>
 
-              <div className="text-right text-xs text-slate-400 font-sans">9</div>
+              <div className="text-right text-xs text-slate-400 font-sans mt-6">9</div>
             </div>
 
             {/* HALAMAN 10: BAB IV RENCANA KEGIATAN & TABEL RAB */}
-            <div id="page-bab4" className="bg-white p-8 sm:p-12 shadow-sm rounded-xl max-w-3xl mx-auto min-h-[1050px] flex flex-col justify-between print:shadow-none print:rounded-none print:m-0 print:p-0 print:min-h-screen print:page-break-after-always">
+            <div id="page-bab4" className={`${sheetFlexClass} ${sheetPageBreakClass}`}>
               <div>
                 <div className="text-center mb-6">
                   <h3 className="text-lg font-bold uppercase">BAB IV</h3>
@@ -3373,8 +3387,8 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                   <h4 className="text-center font-bold text-sm uppercase mb-3 tracking-wide">
                     RAB {config.temaPerbaikan.toUpperCase()}
                   </h4>
-                  <table className="w-full border-collapse border border-black text-[11px] font-sans">
-                    <thead>
+                  <table className={`w-full border-collapse border border-black font-sans ${isCompactPrintTable ? 'text-[10px] print:text-[9.5px]' : 'text-[11px] print:text-[10px]'}`}>
+                    <thead className="[display:table-header-group]">
                       <tr className="bg-slate-100 font-bold text-center">
                         <th rowSpan={2} className="border border-black p-1.5 w-8">No</th>
                         <th rowSpan={2} className="border border-black p-1.5 text-left">Nama Barang / Uraian</th>
@@ -3389,9 +3403,9 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                     </thead>
                     <tbody>
                       {rabItems.map((item, idx) => (
-                        <tr key={item.id || idx}>
+                        <tr key={item.id || idx} className="break-inside-avoid print:break-inside-avoid">
                           <td className="border border-black p-1 text-center">{idx + 1}</td>
-                          <td className="border border-black p-1">{item.namaBarang}</td>
+                          <td className="border border-black p-1 break-words">{item.namaBarang}</td>
                           <td className="border border-black p-1 text-center">{item.volume}</td>
                           <td className="border border-black p-1 text-center">{item.satuan}</td>
                           <td className="border border-black p-1 text-right font-mono">
@@ -3402,7 +3416,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                           </td>
                         </tr>
                       ))}
-                      <tr className="font-bold bg-slate-50">
+                      <tr className="font-bold bg-slate-50 break-inside-avoid print:break-inside-avoid">
                         <td colSpan={5} className="border border-black p-1.5 text-right uppercase">
                           Total
                         </td>
@@ -3422,7 +3436,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
             </div>
 
             {/* HALAMAN 11: BAB V PENUTUP */}
-            <div id="page-bab5" className="bg-white p-8 sm:p-12 shadow-sm rounded-xl max-w-3xl mx-auto min-h-[1050px] flex flex-col justify-between print:shadow-none print:rounded-none print:m-0 print:p-0 print:min-h-screen print:page-break-after-always">
+            <div id="page-bab5" className={`${sheetFlexClass} ${sheetPageBreakClass}`}>
               <div>
                 <div className="text-center mb-8">
                   <h3 className="text-lg font-bold uppercase">BAB V</h3>
@@ -3439,8 +3453,8 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                 </div>
               </div>
 
-              <div>
-                <div className="flex justify-end mt-12 text-sm sm:text-base">
+              <div className="break-inside-avoid print:break-inside-avoid">
+                <div className="flex justify-end mt-12 print:mt-10 text-sm sm:text-base">
                   <div className="text-center w-64">
                     <p>{kotaSurat}, {tglSuratFormatted}</p>
                     <p className="font-semibold mt-1">{config.jabatanKomite}</p>
@@ -3454,7 +3468,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
             </div>
 
             {/* HALAMAN 12: FOTO GAPURA / DOKUMENTASI FISIK */}
-            <div id="page-foto" className="bg-white p-8 sm:p-12 shadow-sm rounded-xl max-w-3xl mx-auto min-h-[1050px] flex flex-col justify-between print:shadow-none print:rounded-none print:m-0 print:p-0 print:min-h-screen">
+            <div id="page-foto" className={sheetFlexClass}>
               <div>
                 <div className="text-center mb-6">
                   <h3 className="text-lg font-bold uppercase tracking-wider">
@@ -3732,7 +3746,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
         {/* TAB 2: SURAT PERINTAH KERJA (SPK - SESUAI PDF 1)                   */}
         {/* ------------------------------------------------------------------ */}
         {activeDocTab === 'spk' && (
-          <div className="bg-white p-8 sm:p-12 shadow-sm rounded-xl max-w-3xl mx-auto min-h-[1050px] font-serif print:shadow-none print:rounded-none print:m-0 print:p-0 print:min-h-screen">
+          <div className={`${sheetBaseClass} font-serif`}>
             {/* KOP RESMI DARI DATA MASTER */}
             <KopSuratDokumen metadata={metadata} />
 
@@ -3811,11 +3825,11 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
             </div>
 
             {/* Tanda Tangan Kepala Sekolah */}
-            <div className="flex justify-end mt-12 text-xs sm:text-sm">
+            <div className="flex justify-end mt-12 print:mt-8 text-xs sm:text-sm break-inside-avoid print:break-inside-avoid">
               <div className="text-center w-64">
                 <p>Hormat kami,</p>
                 <p className="font-semibold">Kepala Sekolah {namaSekolah}</p>
-                <div className="h-24"></div>
+                <div className="h-20"></div>
                 <p className="font-bold underline uppercase">{kepalaSekolah}</p>
                 <p className="font-sans text-xs">NIP. {nipKepalaSekolah}</p>
               </div>
@@ -3830,7 +3844,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
           <div className="space-y-8 print:space-y-0 text-black font-serif">
 
             {/* HALAMAN 1 BERITA ACARA */}
-            <div className="bg-white p-8 sm:p-12 shadow-sm rounded-xl max-w-3xl mx-auto min-h-[1050px] flex flex-col justify-between print:shadow-none print:rounded-none print:m-0 print:p-0 print:min-h-screen print:page-break-after-always">
+            <div className={`${sheetFlexClass} ${sheetPageBreakClass}`}>
               <div>
                 {/* KOP RESMI DARI DATA MASTER */}
                 <KopSuratDokumen metadata={metadata} />
@@ -3887,28 +3901,28 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                 </div>
               </div>
 
-              <div className="text-right text-xs text-slate-400 font-sans">Hal. 1</div>
+              <div className="text-right text-xs text-slate-400 font-sans mt-6">Hal. 1</div>
             </div>
 
             {/* HALAMAN 2 BERITA ACARA */}
-            <div className="bg-white p-8 sm:p-12 shadow-sm rounded-xl max-w-3xl mx-auto min-h-[1050px] flex flex-col justify-between print:shadow-none print:rounded-none print:m-0 print:p-0 print:min-h-screen">
+            <div className={sheetFlexClass}>
               <div>
-                <div className="text-xs sm:text-sm text-justify leading-relaxed pt-12">
+                <div className="text-xs sm:text-sm text-justify leading-relaxed pt-12 print:pt-2">
                   <p className="indent-8 text-justify leading-relaxed" style={{ textIndent: '2rem' }}>
                     Demikian berita acara ini dibuat dengan sebenarnya agar dapat dipergunakan sebagaimana mestinya bagi pertanggungjawaban administrasi dan operasional di {namaSekolah}.
                   </p>
                 </div>
 
-                <div className="mt-12 text-xs sm:text-sm">
+                <div className="mt-12 print:mt-8 text-xs sm:text-sm">
                   <div className="text-right mb-6">
                     <p>{kotaSurat}, {tglBAFormatted}</p>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-8 text-center">
+                  <div className="grid grid-cols-2 gap-8 text-center break-inside-avoid print:break-inside-avoid">
                     <div>
                       <p>Mengetahui,</p>
                       <p className="font-semibold">Kepala Sekolah {namaSekolah}</p>
-                      <div className="h-28"></div>
+                      <div className="h-24 print:h-20"></div>
                       <p className="font-bold underline uppercase">{kepalaSekolah}</p>
                       <p className="font-sans text-xs">NIP. {nipKepalaSekolah}</p>
                     </div>
@@ -3916,13 +3930,13 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                     <div>
                       <p>&nbsp;</p>
                       <p className="font-semibold">Bendahara {namaSekolah},</p>
-                      <div className="h-28"></div>
+                      <div className="h-24 print:h-20"></div>
                       <p className="font-bold underline uppercase">{bendahara}</p>
                       <p className="font-sans text-xs">NIP. {nipBendahara}</p>
                     </div>
                   </div>
 
-                  <div className="text-center mt-10">
+                  <div className="text-center mt-10 print:mt-8 break-inside-avoid print:break-inside-avoid">
                     <p className="font-semibold mb-2">Tim Teknis / Pelaksana Kerja Tukang:</p>
                     <div className="flex flex-wrap justify-center gap-8">
                       {activeTukangList.map((t, idx) => (
@@ -3937,7 +3951,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                 </div>
               </div>
 
-              <div className="text-right text-xs text-slate-400 font-sans">Hal. 2</div>
+              <div className="text-right text-xs text-slate-400 font-sans mt-6">Hal. 2</div>
             </div>
 
           </div>
@@ -4004,7 +4018,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
 
             {perbaikanDaysList.length <= 7 ? (
               /* MODE KOMPAK: DURASI <= 7 HARI (DAFTAR HADIR & JURNAL DALAM 1 LEMBAR CETAK) */
-              <div className="bg-white p-8 sm:p-12 shadow-sm rounded-xl max-w-3xl mx-auto min-h-[1050px] flex flex-col justify-between print:shadow-none print:rounded-none print:m-0 print:p-0 print:min-h-screen print:page-break-after-always print-page-break">
+              <div className={`${sheetFlexClass} ${sheetPageBreakClass}`}>
                 <div>
                   <KopSuratDokumen metadata={metadata} />
 
@@ -4035,30 +4049,30 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
 
                   {/* TABEL A: MATRIKS DAFTAR HADIR HARIAN */}
                   <div className="mb-6">
-                    <div className="text-xs font-bold uppercase mb-1.5 flex items-center justify-between">
+                    <div className="text-xs font-bold uppercase mb-1.5 flex items-center justify-between gap-2">
                       <span>A. Rekapitulasi Presensi Kehadiran Harian</span>
                       <span className="text-[10px] font-normal normal-case italic text-slate-500 print:text-black">
                         * Tanda (✓) menyatakan kehadiran aktif pekerja di lokasi sekolah
                       </span>
                     </div>
-                    <table className="w-full border-collapse border border-black text-[10.5px]">
-                      <thead>
+                    <table className={`w-full border-collapse border border-black ${isCompactPrintTable ? 'text-[9.5px] print:text-[8.5px]' : 'text-[10px] print:text-[9px]'}`}>
+                      <thead className="[display:table-header-group]">
                         <tr className="bg-slate-100 font-bold text-center">
-                          <th rowSpan={2} className="border border-black p-1.5 w-7">No</th>
-                          <th rowSpan={2} className="border border-black p-1.5 min-w-[120px] text-left">Nama Pekerja / Tukang</th>
-                          <th rowSpan={2} className="border border-black p-1.5 w-28 text-center">NIK</th>
-                          <th rowSpan={2} className="border border-black p-1.5 min-w-[110px] text-left">Alamat</th>
+                          <th rowSpan={2} className="border border-black p-1 w-6">No</th>
+                          <th rowSpan={2} className="border border-black p-1 text-left">Nama Pekerja / Tukang</th>
+                          <th rowSpan={2} className="border border-black p-1 w-[88px] print:w-[82px] text-center">NIK</th>
+                          <th rowSpan={2} className="border border-black p-1 text-left">Alamat</th>
                           <th colSpan={perbaikanDaysList.length || 1} className="border border-black p-1">
                             Hari &amp; Tanggal Kehadiran ({tglMulaiFormatted} s.d. {tglSelesaiFormatted})
                           </th>
-                          <th rowSpan={2} className="border border-black p-1.5 w-16 text-center">Total Hadir</th>
-                          <th rowSpan={2} className="border border-black p-1.5 w-14 text-center">Paraf</th>
+                          <th rowSpan={2} className="border border-black p-1 w-12 text-center">Total Hadir</th>
+                          <th rowSpan={2} className="border border-black p-1 w-12 text-center">Paraf</th>
                         </tr>
                         <tr className="bg-slate-100 font-bold text-center">
                           {perbaikanDaysList.map((day) => (
-                            <th key={day.index} className="border border-black p-1 text-[9px] w-9">
+                            <th key={day.index} className="border border-black p-0.5 text-[8.5px] w-7 print:w-6">
                               <div className="font-semibold">{day.shortDay}</div>
-                              <div className="font-mono text-[8.5px]">{day.shortDate || day.dateStr.slice(8)}</div>
+                              <div className="font-mono text-[8px]">{day.shortDate || day.dateStr.slice(8)}</div>
                             </th>
                           ))}
                         </tr>
@@ -4067,23 +4081,23 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                         {activeTukangList.map((t, idx) => {
                           const daysWorked = Number(t.jumlahHari) || perbaikanDaysList.length;
                           return (
-                            <tr key={t.id || idx} className="hover:bg-slate-50">
-                              <td className="border border-black p-1.5 text-center font-bold">{idx + 1}</td>
-                              <td className="border border-black p-1.5 font-bold">{t.nama || `Tukang ${idx + 1}`}</td>
-                              <td className="border border-black p-1.5 font-mono text-center text-[10px]">{t.nik || '-'}</td>
-                              <td className="border border-black p-1.5 text-slate-700 text-[10px]">{t.alamat || metadata.desaKecamatan || 'Lingkungan Sekolah'}</td>
+                            <tr key={t.id || idx} className="hover:bg-slate-50 break-inside-avoid print:break-inside-avoid">
+                              <td className="border border-black p-1 text-center font-bold">{idx + 1}</td>
+                              <td className="border border-black p-1 font-bold break-words">{t.nama || `Tukang ${idx + 1}`}</td>
+                              <td className="border border-black p-1 font-mono text-center text-[9px] print:text-[8px] break-all">{t.nik || '-'}</td>
+                              <td className="border border-black p-1 text-slate-700 print:text-black text-[9.5px] print:text-[8.5px] break-words">{t.alamat || metadata.desaKecamatan || 'Lingkungan Sekolah'}</td>
                               {perbaikanDaysList.map((day) => {
                                 const isHadir = day.index <= daysWorked;
                                 return (
-                                  <td key={day.index} className="border border-black p-1 text-center font-bold text-xs">
+                                  <td key={day.index} className="border border-black p-0.5 text-center font-bold text-[11px] print:text-[10px]">
                                     {isHadir ? '✓' : '-'}
                                   </td>
                                 );
                               })}
-                              <td className="border border-black p-1.5 text-center font-bold font-mono">
-                                {daysWorked} Hari
+                              <td className="border border-black p-1 text-center font-bold font-mono whitespace-nowrap">
+                                {daysWorked} Hr
                               </td>
-                              <td className="border border-black p-1.5 text-center text-[10px] text-slate-400 italic">
+                              <td className="border border-black p-1 text-center text-[9px] text-slate-400 print:text-slate-600 italic">
                                 Paraf {idx + 1}
                               </td>
                             </tr>
@@ -4105,26 +4119,26 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                     <div className="text-xs font-bold uppercase mb-1.5">
                       B. Jurnal Catatan Aktivitas Pekerjaan Fisik Harian
                     </div>
-                    <table className="w-full border-collapse border border-black text-[10.5px]">
-                      <thead>
+                    <table className={`w-full border-collapse border border-black ${isCompactPrintTable ? 'text-[9.5px] print:text-[9px]' : 'text-[10.5px] print:text-[9.5px]'}`}>
+                      <thead className="[display:table-header-group]">
                         <tr className="bg-slate-100 font-bold text-center">
                           <th className="border border-black p-1.5 w-7">No</th>
                           <th className="border border-black p-1.5 w-28 text-left">Hari, Tanggal</th>
                           <th className="border border-black p-1.5 text-left">Uraian / Aktivitas Fisik yang Dilaksanakan</th>
-                          <th className="border border-black p-1.5 w-32 text-center">Tenaga Hadir</th>
+                          <th className="border border-black p-1.5 w-28 text-center">Tenaga Hadir</th>
                           <th className="border border-black p-1.5 w-16 text-center">Paraf Mandor</th>
                         </tr>
                       </thead>
                       <tbody>
                         {perbaikanDaysList.map((day) => (
-                          <tr key={day.index}>
+                          <tr key={day.index} className="break-inside-avoid print:break-inside-avoid">
                             <td className="border border-black p-1 text-center font-semibold">{day.index}</td>
                             <td className="border border-black p-1 font-semibold">{day.hari}, {day.dateStr.slice(8)} {currentMonthName.slice(0, 3)}</td>
-                            <td className="border border-black p-1 text-slate-800">{day.uraianPekerjaanDefault}</td>
+                            <td className="border border-black p-1 text-slate-800 print:text-black break-words">{day.uraianPekerjaanDefault}</td>
                             <td className="border border-black p-1 text-center text-[10px]">
                               {activeTukangList.length} Orang Lengkap
                             </td>
-                            <td className="border border-black p-1 text-center text-[9px] text-slate-400 italic">
+                            <td className="border border-black p-1 text-center text-[9px] text-slate-400 print:text-black italic">
                               ✓
                             </td>
                           </tr>
@@ -4134,13 +4148,13 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                   </div>
 
                   {/* Tanda Tangan Hal 1 */}
-                  <div className="grid grid-cols-2 gap-8 text-center mt-6 text-xs">
+                  <div className="grid grid-cols-2 gap-8 text-center mt-6 text-xs break-inside-avoid print:break-inside-avoid">
                     <div>
                       <p>Mengetahui,</p>
                       <p className="font-semibold">Kepala Sekolah {namaSekolah}</p>
                       <div className="h-20"></div>
                       <p className="font-bold underline uppercase">{kepalaSekolah}</p>
-                      <p className="text-slate-500">NIP. {nipKepalaSekolah}</p>
+                      <p className="text-slate-500 print:text-black">NIP. {nipKepalaSekolah}</p>
                     </div>
 
                     <div>
@@ -4148,7 +4162,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                       <p className="font-semibold">Koordinator / Kepala Tukang</p>
                       <div className="h-20"></div>
                       <p className="font-bold underline uppercase">{activeTukangList[0]?.nama || config.namaTukang}</p>
-                      <p className="text-slate-500 font-sans">{activeTukangList[0]?.peran || 'Kepala Tukang'}</p>
+                      <p className="text-slate-500 print:text-black font-sans">{activeTukangList[0]?.peran || 'Kepala Tukang'}</p>
                     </div>
                   </div>
 
@@ -4160,7 +4174,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
               /* MODE MULTI-MINGGU: DURASI > 7 HARI (DAFTAR HADIR MINGGUAN DI LEMBAR 1, JURNAL DI LEMBAR 2) */
               <>
                 {/* LEMBAR 1: DAFTAR HADIR (ABSENSI) HARIAN PEKERJA - REKAPITULASI MINGGUAN */}
-                <div className="bg-white p-8 sm:p-12 shadow-sm rounded-xl max-w-3xl mx-auto min-h-[1050px] flex flex-col justify-between print:shadow-none print:rounded-none print:m-0 print:p-0 print:min-h-screen print:page-break-after-always print-page-break">
+                <div className={`${sheetFlexClass} ${sheetPageBreakClass}`}>
                   <div>
                     <KopSuratDokumen metadata={metadata} />
 
@@ -4192,8 +4206,8 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                     {/* TABEL PRESENSI PER MINGGU (MAKS 7 HARI PER TABEL, 100% FIT A4 PORTRAIT) */}
                     <div className="space-y-4 mb-4">
                       {weeklyDayChunks.map((chunk) => (
-                        <div key={chunk.weekNumber} className="border border-black rounded overflow-hidden">
-                          <div className="text-[11px] font-bold bg-slate-100 p-2 border-b border-black flex items-center justify-between">
+                        <div key={chunk.weekNumber} className="border border-black rounded overflow-hidden print:overflow-visible print:rounded-none break-inside-avoid print:break-inside-avoid">
+                          <div className="text-[11px] font-bold bg-slate-100 p-2 border-b border-black flex items-center justify-between gap-2">
                             <span className="uppercase text-slate-900">
                               Minggu Ke-{chunk.weekNumber} ({chunk.startDateFormatted} s.d. {chunk.endDateFormatted} &bull; {chunk.days.length} Hari Kerja)
                             </span>
@@ -4201,27 +4215,27 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                               * Tanda (✓) menyatakan kehadiran
                             </span>
                           </div>
-                          <table className="w-full border-collapse text-[10.5px]">
-                            <thead>
+                          <table className={`w-full border-collapse ${isCompactPrintTable ? 'text-[9.5px] print:text-[8.5px]' : 'text-[10px] print:text-[9px]'}`}>
+                            <thead className="[display:table-header-group]">
                               <tr className="bg-slate-50 font-bold text-center border-b border-black">
-                                <th rowSpan={2} className="border-r border-black p-1 w-7 text-center">No</th>
-                                <th rowSpan={2} className="border-r border-black p-1 text-left min-w-[110px]">Nama Pekerja</th>
-                                <th rowSpan={2} className="border-r border-black p-1 text-center w-28">NIK</th>
-                                <th rowSpan={2} className="border-r border-black p-1 text-left min-w-[100px]">Alamat</th>
+                                <th rowSpan={2} className="border-r border-black p-1 w-6 text-center">No</th>
+                                <th rowSpan={2} className="border-r border-black p-1 text-left">Nama Pekerja</th>
+                                <th rowSpan={2} className="border-r border-black p-1 text-center w-[88px] print:w-[82px]">NIK</th>
+                                <th rowSpan={2} className="border-r border-black p-1 text-left">Alamat</th>
                                 <th colSpan={chunk.days.length} className="border-r border-black p-1">
                                   Hari &amp; Tanggal Kehadiran
                                 </th>
-                                <th rowSpan={2} className="border-r border-black p-1 text-center w-20">
+                                <th rowSpan={2} className="border-r border-black p-1 text-center w-14">
                                   <div className="font-bold">Hadir M-{chunk.weekNumber}</div>
-                                  <div className="text-[8.5px] font-normal text-slate-600 print:text-black leading-tight">(Minggu {chunk.weekNumber})</div>
+                                  <div className="text-[8px] font-normal text-slate-600 print:text-black leading-tight">(Minggu {chunk.weekNumber})</div>
                                 </th>
-                                <th rowSpan={2} className="p-1 text-center w-14">Paraf</th>
+                                <th rowSpan={2} className="p-1 text-center w-12">Paraf</th>
                               </tr>
                               <tr className="bg-slate-50 font-bold text-center border-b border-black">
                                 {chunk.days.map((day) => (
-                                  <th key={day.index} className="border-r border-black p-1 text-[9px] w-9">
+                                  <th key={day.index} className="border-r border-black p-0.5 text-[8.5px] w-7 print:w-6">
                                     <div className="font-semibold">{day.shortDay}</div>
-                                    <div className="font-mono text-[8.5px]">{day.shortDate || day.dateStr.slice(8)}</div>
+                                    <div className="font-mono text-[8px]">{day.shortDate || day.dateStr.slice(8)}</div>
                                   </th>
                                 ))}
                               </tr>
@@ -4231,23 +4245,23 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                                 const daysWorked = Number(t.jumlahHari) || perbaikanDaysList.length;
                                 const presentInChunk = chunk.days.filter((day) => day.index <= daysWorked).length;
                                 return (
-                                  <tr key={t.id || idx} className="border-b border-black last:border-b-0 hover:bg-slate-50">
+                                  <tr key={t.id || idx} className="border-b border-black last:border-b-0 hover:bg-slate-50 break-inside-avoid print:break-inside-avoid">
                                     <td className="border-r border-black p-1 text-center font-bold">{idx + 1}</td>
-                                    <td className="border-r border-black p-1 font-bold text-slate-900">{t.nama || `Tukang ${idx + 1}`}</td>
-                                    <td className="border-r border-black p-1 font-mono text-center text-[10px]">{t.nik || '-'}</td>
-                                    <td className="border-r border-black p-1 text-slate-700 text-[10px] truncate max-w-[120px]">{t.alamat || metadata.desaKecamatan || 'Lingkungan Sekolah'}</td>
+                                    <td className="border-r border-black p-1 font-bold text-slate-900 break-words">{t.nama || `Tukang ${idx + 1}`}</td>
+                                    <td className="border-r border-black p-1 font-mono text-center text-[9px] print:text-[8px] break-all">{t.nik || '-'}</td>
+                                    <td className="border-r border-black p-1 text-slate-700 print:text-black text-[9.5px] print:text-[8.5px] break-words">{t.alamat || metadata.desaKecamatan || 'Lingkungan Sekolah'}</td>
                                     {chunk.days.map((day) => {
                                       const isHadir = day.index <= daysWorked;
                                       return (
-                                        <td key={day.index} className="border-r border-black p-1 text-center font-bold text-xs">
+                                        <td key={day.index} className="border-r border-black p-0.5 text-center font-bold text-[11px] print:text-[10px]">
                                           {isHadir ? '✓' : '-'}
                                         </td>
                                       );
                                     })}
-                                    <td className="border-r border-black p-1 text-center font-bold font-mono">
-                                      {presentInChunk} Hari
+                                    <td className="border-r border-black p-1 text-center font-bold font-mono whitespace-nowrap">
+                                      {presentInChunk} Hr
                                     </td>
-                                    <td className="p-1 text-center text-[10px] text-slate-400 italic">
+                                    <td className="p-1 text-center text-[9px] text-slate-400 print:text-slate-600 italic">
                                       Paraf {idx + 1}
                                     </td>
                                   </tr>
@@ -4267,20 +4281,20 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                       </div>
 
                       {/* Rekapitulasi Kumulatif Seluruh Periode */}
-                      <div className="p-2.5 bg-slate-50 border border-black rounded text-[11px] flex items-center justify-between font-mono">
+                      <div className="p-2.5 bg-slate-50 print:bg-transparent border border-black rounded text-[11px] flex items-center justify-between font-mono">
                         <span className="font-sans font-bold">Total Durasi Efektif Perbaikan Fisik:</span>
                         <span className="font-bold text-slate-900">{perbaikanDaysList.length} Hari Kerja ({weeklyDayChunks.length} Minggu Pekerjaan)</span>
                       </div>
                     </div>
 
                     {/* Tanda Tangan Pengesahan Absensi */}
-                    <div className="grid grid-cols-2 gap-8 text-center mt-6 text-xs">
+                    <div className="grid grid-cols-2 gap-8 text-center mt-6 text-xs break-inside-avoid print:break-inside-avoid">
                       <div>
                         <p>Mengetahui,</p>
                         <p className="font-semibold">Kepala Sekolah {namaSekolah}</p>
                         <div className="h-20"></div>
                         <p className="font-bold underline uppercase">{kepalaSekolah}</p>
-                        <p className="text-slate-500">NIP. {nipKepalaSekolah}</p>
+                        <p className="text-slate-500 print:text-black">NIP. {nipKepalaSekolah}</p>
                       </div>
 
                       <div>
@@ -4288,7 +4302,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                         <p className="font-semibold">Koordinator / Kepala Tukang</p>
                         <div className="h-20"></div>
                         <p className="font-bold underline uppercase">{activeTukangList[0]?.nama || config.namaTukang}</p>
-                        <p className="text-slate-500 font-sans">{activeTukangList[0]?.peran || 'Kepala Tukang'}</p>
+                        <p className="text-slate-500 print:text-black font-sans">{activeTukangList[0]?.peran || 'Kepala Tukang'}</p>
                       </div>
                     </div>
 
@@ -4298,7 +4312,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                 </div>
 
                 {/* LEMBAR 2: JURNAL CATATAN AKTIVITAS PEKERJAAN FISIK HARIAN */}
-                <div className="bg-white p-8 sm:p-12 shadow-sm rounded-xl max-w-3xl mx-auto min-h-[1050px] flex flex-col justify-between print:shadow-none print:rounded-none print:m-0 print:p-0 print:min-h-screen print:page-break-after-always print-page-break">
+                <div className={`${sheetFlexClass} ${sheetPageBreakClass}`}>
                   <div>
                     <KopSuratDokumen metadata={metadata} />
 
@@ -4320,8 +4334,8 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
 
                     {/* TABEL JURNAL LENGKAP */}
                     <div className="mb-4">
-                      <table className="w-full border-collapse border border-black text-[10.5px]">
-                        <thead>
+                      <table className={`w-full border-collapse border border-black ${isCompactPrintTable ? 'text-[9.5px] print:text-[9px]' : 'text-[10.5px] print:text-[9.5px]'}`}>
+                        <thead className="[display:table-header-group]">
                           <tr className="bg-slate-100 font-bold text-center">
                             <th className="border border-black p-1.5 w-8">No</th>
                             <th className="border border-black p-1.5 w-32 text-left">Hari, Tanggal</th>
@@ -4332,14 +4346,14 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                         </thead>
                         <tbody>
                           {perbaikanDaysList.map((day) => (
-                            <tr key={day.index} className="hover:bg-slate-50">
-                              <td className="border border-black p-1.5 text-center font-semibold">{day.index}</td>
-                              <td className="border border-black p-1.5 font-semibold">{day.hari}, {day.dateStr.slice(8)} {currentMonthName.slice(0, 3)}</td>
-                              <td className="border border-black p-1.5 text-slate-800">{day.uraianPekerjaanDefault}</td>
-                              <td className="border border-black p-1.5 text-center text-[10px]">
+                            <tr key={day.index} className="hover:bg-slate-50 break-inside-avoid print:break-inside-avoid">
+                              <td className="border border-black p-1.5 print:p-1 text-center font-semibold">{day.index}</td>
+                              <td className="border border-black p-1.5 print:p-1 font-semibold">{day.hari}, {day.dateStr.slice(8)} {currentMonthName.slice(0, 3)}</td>
+                              <td className="border border-black p-1.5 print:p-1 text-slate-800 print:text-black break-words">{day.uraianPekerjaanDefault}</td>
+                              <td className="border border-black p-1.5 print:p-1 text-center text-[10px]">
                                 {activeTukangList.length} Orang Lengkap
                               </td>
-                              <td className="border border-black p-1.5 text-center text-[9px] text-slate-400 italic">
+                              <td className="border border-black p-1.5 print:p-1 text-center text-[9px] text-slate-400 print:text-black italic">
                                 ✓
                               </td>
                             </tr>
@@ -4349,13 +4363,13 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                     </div>
 
                     {/* Tanda Tangan Jurnal */}
-                    <div className="grid grid-cols-2 gap-8 text-center mt-6 text-xs">
+                    <div className="grid grid-cols-2 gap-8 text-center mt-6 text-xs break-inside-avoid print:break-inside-avoid">
                       <div>
                         <p>Mengetahui,</p>
                         <p className="font-semibold">Kepala Sekolah {namaSekolah}</p>
                         <div className="h-20"></div>
                         <p className="font-bold underline uppercase">{kepalaSekolah}</p>
-                        <p className="text-slate-500">NIP. {nipKepalaSekolah}</p>
+                        <p className="text-slate-500 print:text-black">NIP. {nipKepalaSekolah}</p>
                       </div>
 
                       <div>
@@ -4363,7 +4377,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                         <p className="font-semibold">Koordinator / Kepala Tukang</p>
                         <div className="h-20"></div>
                         <p className="font-bold underline uppercase">{activeTukangList[0]?.nama || config.namaTukang}</p>
-                        <p className="text-slate-500 font-sans">{activeTukangList[0]?.peran || 'Kepala Tukang'}</p>
+                        <p className="text-slate-500 print:text-black font-sans">{activeTukangList[0]?.peran || 'Kepala Tukang'}</p>
                       </div>
                     </div>
 
@@ -4375,7 +4389,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
             )}
 
             {/* LEMBAR 2: DAFTAR TANDA TERIMA UPAH TUKANG */}
-            <div className="bg-white p-8 sm:p-12 shadow-sm rounded-xl max-w-3xl mx-auto min-h-[1050px] flex flex-col justify-between print:shadow-none print:rounded-none print:m-0 print:p-0 print:min-h-screen">
+            <div className={sheetFlexClass}>
               <div>
                 <KopSuratDokumen metadata={metadata} />
 
@@ -4396,17 +4410,17 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                 </div>
 
                 {/* TABEL NOMINATIF TANDA TERIMA UPAH */}
-                <table className="w-full border-collapse border border-black text-xs mb-4">
-                  <thead>
+                <table className={`w-full border-collapse border border-black mb-4 ${isCompactPrintTable ? 'text-[10px] print:text-[8.5px]' : 'text-[11px] print:text-[9.5px]'}`}>
+                  <thead className="[display:table-header-group]">
                     <tr className="bg-slate-100 font-bold text-center">
-                      <th className="border border-black p-2 w-8">No</th>
-                      <th className="border border-black p-2 min-w-[120px] text-left">Nama Penerima / Tukang</th>
-                      <th className="border border-black p-2 w-32 text-center">NIK</th>
-                      <th className="border border-black p-2 min-w-[130px] text-left">Alamat</th>
-                      <th className="border border-black p-2 w-24 text-right">Upah/Hari (Rp)</th>
-                      <th className="border border-black p-2 w-16 text-center">Hari</th>
-                      <th className="border border-black p-2 w-28 text-right">Total Upah (Rp)</th>
-                      <th className="border border-black p-2 w-28 text-center">Tanda Tangan</th>
+                      <th className="border border-black p-1.5 print:p-1 w-6">No</th>
+                      <th className="border border-black p-1.5 print:p-1 text-left">Nama Penerima / Tukang</th>
+                      <th className="border border-black p-1.5 print:p-1 w-[92px] print:w-[84px] text-center">NIK</th>
+                      <th className="border border-black p-1.5 print:p-1 text-left">Alamat</th>
+                      <th className="border border-black p-1.5 print:p-1 w-[72px] print:w-[66px] text-right">Upah/Hari</th>
+                      <th className="border border-black p-1.5 print:p-1 w-10 print:w-9 text-center">Hari</th>
+                      <th className="border border-black p-1.5 print:p-1 w-[80px] print:w-[74px] text-right">Total Upah</th>
+                      <th className="border border-black p-1.5 print:p-1 w-24 print:w-[84px] text-center">Tanda Tangan</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -4416,42 +4430,42 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                       const subtotal = daysWorked * wage;
                       const isOdd = (idx + 1) % 2 !== 0;
                       return (
-                        <tr key={t.id || idx}>
-                          <td className="border border-black p-2 text-center font-bold">{idx + 1}</td>
-                          <td className="border border-black p-2 font-bold">
+                        <tr key={t.id || idx} className="break-inside-avoid print:break-inside-avoid">
+                          <td className="border border-black p-1.5 print:p-1 text-center font-bold">{idx + 1}</td>
+                          <td className="border border-black p-1.5 print:p-1 font-bold break-words">
                             {t.nama || `Tukang ${idx + 1}`}
                           </td>
-                          <td className="border border-black p-2 font-mono text-center text-[10px]">
+                          <td className="border border-black p-1.5 print:p-1 font-mono text-center text-[9.5px] print:text-[8.5px] break-all">
                             {t.nik || '-'}
                           </td>
-                          <td className="border border-black p-2 text-slate-700 text-[10px]">
+                          <td className="border border-black p-1.5 print:p-1 text-slate-700 print:text-black text-[10px] print:text-[8.5px] break-words">
                             {t.alamat || metadata.desaKecamatan || 'Lingkungan Sekolah'}
                           </td>
-                          <td className="border border-black p-2 text-right font-mono">
+                          <td className="border border-black p-1.5 print:p-1 text-right font-mono">
                             {wage.toLocaleString('id-ID')}
                           </td>
-                          <td className="border border-black p-2 text-center font-mono font-bold">
+                          <td className="border border-black p-1.5 print:p-1 text-center font-mono font-bold">
                             {daysWorked}
                           </td>
-                          <td className="border border-black p-2 text-right font-mono font-bold">
+                          <td className="border border-black p-1.5 print:p-1 text-right font-mono font-bold">
                             {subtotal.toLocaleString('id-ID')}
                           </td>
-                          <td className="border border-black p-2 h-10 align-middle">
-                            <div className={`text-[10px] text-slate-500 ${isOdd ? 'text-left pl-1' : 'text-right pr-1'}`}>
-                              {idx + 1}. ..................
+                          <td className="border border-black p-1.5 print:p-1 h-10 align-middle">
+                            <div className={`text-[9.5px] text-slate-500 print:text-black ${isOdd ? 'text-left pl-1' : 'text-right pr-1'}`}>
+                              {idx + 1}. .............
                             </div>
                           </td>
                         </tr>
                       );
                     })}
-                    <tr className="font-bold bg-slate-50">
-                      <td colSpan={6} className="border border-black p-2 text-right uppercase">
+                    <tr className="font-bold bg-slate-50 break-inside-avoid print:break-inside-avoid">
+                      <td colSpan={6} className="border border-black p-1.5 print:p-1 text-right uppercase">
                         Total Pembayaran Upah Tukang ({activeTukangList.length} Orang):
                       </td>
-                      <td className="border border-black p-2 text-right font-mono text-sm font-extrabold">
+                      <td className="border border-black p-1.5 print:p-1 text-right font-mono text-xs font-extrabold">
                         {Number(totalUpahAllTukang).toLocaleString('id-ID')}
                       </td>
-                      <td className="border border-black p-2"></td>
+                      <td className="border border-black p-1.5 print:p-1"></td>
                     </tr>
                   </tbody>
                 </table>
@@ -4466,7 +4480,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                 </div>
 
                 {/* 4 PIHAK TANDA TANGAN */}
-                <div className="mt-8 text-xs">
+                <div className="mt-8 text-xs break-inside-avoid print:break-inside-avoid">
                   <div className="text-right mb-4">
                     <p>{kotaSurat}, {tglBAFormatted}</p>
                   </div>
@@ -4517,7 +4531,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
         {/* TAB 4: TABEL RAB KHUSUS (SESUAI LAMPIRAN PDF)                      */}
         {/* ------------------------------------------------------------------ */}
         {activeDocTab === 'rab' && (
-          <div className="bg-white p-8 sm:p-12 shadow-sm rounded-xl max-w-3xl mx-auto min-h-[1050px] font-sans print:shadow-none print:rounded-none print:m-0 print:p-0 print:min-h-screen">
+          <div className={`${sheetBaseClass} font-sans`}>
             <div className="text-center mb-6">
               <h3 className="text-base sm:text-lg font-bold uppercase tracking-wider">
                 RAB {config.temaPerbaikan.toUpperCase()}
@@ -4528,8 +4542,8 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
               </p>
             </div>
 
-            <table className="w-full border-collapse border border-black text-xs">
-              <thead>
+            <table className={`w-full border-collapse border border-black ${isCompactPrintTable ? 'text-[10.5px] print:text-[9.5px]' : 'text-xs print:text-[10.5px]'}`}>
+              <thead className="[display:table-header-group]">
                 <tr className="bg-slate-100 font-bold text-center">
                   <th rowSpan={2} className="border border-black p-2 w-10">No</th>
                   <th rowSpan={2} className="border border-black p-2 text-left">Nama Barang</th>
@@ -4544,9 +4558,9 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
               </thead>
               <tbody>
                 {rabItems.map((item, idx) => (
-                  <tr key={item.id || idx}>
+                  <tr key={item.id || idx} className="break-inside-avoid print:break-inside-avoid">
                     <td className="border border-black p-1.5 text-center">{idx + 1}</td>
-                    <td className="border border-black p-1.5">{item.namaBarang}</td>
+                    <td className="border border-black p-1.5 break-words">{item.namaBarang}</td>
                     <td className="border border-black p-1.5 text-center">{item.volume}</td>
                     <td className="border border-black p-1.5 text-center">{item.satuan}</td>
                     <td className="border border-black p-1.5 text-right font-mono">
@@ -4557,7 +4571,7 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
                     </td>
                   </tr>
                 ))}
-                <tr className="font-bold bg-slate-50">
+                <tr className="font-bold bg-slate-50 break-inside-avoid print:break-inside-avoid">
                   <td colSpan={5} className="border border-black p-2 text-right uppercase">
                     Total
                   </td>
@@ -4568,17 +4582,17 @@ export const PerbaikanSaprasView: React.FC<PerbaikanSaprasViewProps> = ({
               </tbody>
             </table>
 
-            <div className="mt-4 p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1">
+            <div className="mt-4 p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1 print:border-black print:bg-transparent">
               <p>
                 <strong>Terbilang:</strong> <em>{terbilangAnggaran}</em>
               </p>
-              <p className="text-slate-500 text-[11px]">
+              <p className="text-slate-500 print:text-black text-[11px]">
                 Seluruh rincian volume, satuan, dan harga tarif di atas telah disesuaikan dengan bukti transaksi penggabungan BKU &amp; RKAS.
               </p>
             </div>
 
             {/* Lembar Tanda Tangan */}
-            <div className="grid grid-cols-2 gap-8 text-center mt-12 text-xs">
+            <div className="grid grid-cols-2 gap-8 text-center mt-12 print:mt-8 text-xs break-inside-avoid print:break-inside-avoid">
               <div>
                 <p>Mengetahui,</p>
                 <p className="font-semibold">Kepala Sekolah {namaSekolah}</p>

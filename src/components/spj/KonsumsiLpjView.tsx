@@ -2478,7 +2478,6 @@ export const KonsumsiLpjView: React.FC<KonsumsiLpjViewProps> = ({
           <p>Kepala Sekolah,</p>
           <div className="h-16"></div>
           <p className="font-bold underline">{kepsek}</p>
-          {kepPangkat && <p className="text-[9.5pt]">{kepPangkat}</p>}
           <p className="text-[9.5pt] font-mono">NIP. {kepNip}</p>
         </div>
       </div>

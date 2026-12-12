@@ -166,7 +166,7 @@ export const SpjManager: React.FC<SpjManagerProps> = ({
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 print:space-y-0">
       {/* Top Banner Info - No Print */}
       <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-2xl p-6 shadow-md relative overflow-hidden no-print">
         <div className="relative z-10 max-w-3xl">
