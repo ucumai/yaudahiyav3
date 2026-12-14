@@ -1,5 +1,5 @@
 import * as pdfjsLib from 'pdfjs-dist';
-import { TransaksiBKU, RincianBarang, RKASItem, SchoolMetadata, BKUValidationReport, MonthlyArchive } from '../types';
+import { TransaksiBKU, RincianBarang, RKASItem, SchoolMetadata, BKUValidationReport, MonthlyArchive, BkuTaxSummary } from '../types';
 import { parseIDRNumber, parseRKASText } from './documentParser';
 import { findMatchInRKAS, rkasFebruaryCatalog } from './rkasCatalog';
 import { CrossMonthMatchEngine, buildCumulativeRKASPool } from './crossMonthSmartMatch';
@@ -7,6 +7,7 @@ import {
   hasOfficialBnuNumber,
   isLegitimateBkuPemasukan,
   isNonBnuTaxOrUnwantedEntry,
+  isTaxPemasukanEntry,
   isUnwantedPemasukanEntry,
   isWhitelistedNonBnuEntry
 } from './bkuTaxFilter';
@@ -41,6 +42,7 @@ export interface PrecisionBKUParseResult {
   rawText: string;
   validation: BKUValidationReport;
   documentType: 'bku';
+  taxSummary: BkuTaxSummary;
 }
 
 const INDONESIAN_MONTH_NAMES = [
@@ -698,7 +700,9 @@ export async function parseBKUPDFPrecision(
     let pengeluaran = 0;
     let saldo = 0;
 
-    const isTerimaLine = isLegitimateBkuPemasukan(combinedLineText);
+    const isTerimaLine =
+      isLegitimateBkuPemasukan(combinedLineText) ||
+      (!hasOfficialBnuNumber(strictNoBukti) && isTaxPemasukanEntry(combinedLineText));
 
     if (moneyItems.length > 0) {
       // Sort money items by X (left to right: Penerimaan -> Pengeluaran -> Saldo)
@@ -856,6 +860,9 @@ export async function parseBKUPDFPrecision(
     rawRows: extractedRows.length
   });
 
+  let totalPenerimaanPajak = 0;
+  let totalPengeluaranPajak = 0;
+
   for (const row of extractedRows) {
     // 1. Handle Saldo Awal (Pemasukan)
     if (row.isSaldoAwal) {
@@ -888,6 +895,8 @@ export async function parseBKUPDFPrecision(
 
     // Aturan tunggal 1 lapis berbasis No. BNU: semua transaksi tanpa No. BNU di luar whitelist otomatis dianggap pajak/non-belanja
     if (isNonBnuTaxOrUnwantedEntry(row.noBukti, rawOrUraian)) {
+      if (row.penerimaan > 0) totalPenerimaanPajak += row.penerimaan;
+      if (row.pengeluaran > 0) totalPengeluaranPajak += row.pengeluaran;
       continue;
     }
 
@@ -914,6 +923,8 @@ export async function parseBKUPDFPrecision(
           keterangan: row.uraian,
           kode_kegiatan: row.kodeKegiatan,
         });
+      } else {
+        totalPenerimaanPajak += row.penerimaan;
       }
       continue;
     }
@@ -925,6 +936,7 @@ export async function parseBKUPDFPrecision(
 
     const isWhitelistedBankFee = !hasOfficialBnuNumber(row.noBukti) && isWhitelistedNonBnuEntry(rawOrUraian);
     if (!hasOfficialBnuNumber(row.noBukti) && !isWhitelistedBankFee) {
+      totalPengeluaranPajak += row.pengeluaran;
       continue;
     }
 
@@ -1082,6 +1094,10 @@ export async function parseBKUPDFPrecision(
     metadata,
     rawText: fullFormattedText,
     validation,
+    taxSummary: {
+      totalPenerimaanPajak,
+      totalPengeluaranPajak,
+    },
   };
 }
 

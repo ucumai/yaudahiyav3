@@ -162,6 +162,11 @@ export interface UploadedFileState {
   rkasContent?: string;
 }
 
+export interface BkuTaxSummary {
+  totalPenerimaanPajak: number;
+  totalPengeluaranPajak: number;
+}
+
 export interface MonthlyArchive {
   id: string; // e.g. "2026-02" or "2026-februari"
   bulanTahun: string; // e.g. "Februari 2026"
@@ -175,6 +180,9 @@ export interface MonthlyArchive {
   metadata: Partial<SchoolMetadata>;
   totalPenerimaan: number;
   totalPengeluaran: number;
+  totalPenerimaanPajak?: number;
+  totalPengeluaranPajak?: number;
+  hasTaxBreakdown?: boolean;
   saldoAkhir: number;
   transactionCount: number;
   itemCount: number;

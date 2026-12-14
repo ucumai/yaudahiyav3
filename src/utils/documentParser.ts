@@ -1,4 +1,4 @@
-import { TransaksiBKU, RincianBarang, RKASItem, MonthlyArchive } from '../types';
+import { TransaksiBKU, RincianBarang, RKASItem, MonthlyArchive, BkuTaxSummary } from '../types';
 import { findMatchInRKAS, normalizeText, rkasFebruaryCatalog } from './rkasCatalog';
 import { CrossMonthMatchEngine, buildCumulativeRKASPool } from './crossMonthSmartMatch';
 import { MONTH_NAMES_ID } from './monthArchiveUtils';
@@ -6,6 +6,7 @@ import {
   hasOfficialBnuNumber,
   isLegitimateBkuPemasukan,
   isNonBnuTaxOrUnwantedEntry,
+  isTaxPemasukanEntry,
   isUnwantedPemasukanEntry
 } from './bkuTaxFilter';
 import * as XLSX from 'xlsx';
@@ -99,17 +100,47 @@ export function parseIDRNumber(str: string | number | null | undefined): number 
   return parseInt(clean, 10) || 0;
 }
 
-// Merge raw BKU lines with parsed RKAS catalog according to 5 strict rules
-export function mergeBKUWithRKAS(
+// Merge raw BKU lines with parsed RKAS catalog and return both transactions and tax summary
+export function mergeBKUWithRKASDetailed(
   bkuTextOrRows: string,
   rkasList: RKASItem[] = rkasFebruaryCatalog,
   options?: {
     targetMonthIndex?: number;
     monthlyArchives?: Record<number, MonthlyArchive | null>;
   }
-): TransaksiBKU[] {
+): { transactions: TransaksiBKU[]; taxSummary: BkuTaxSummary } {
   // If parsing raw text line by line
   const lines = bkuTextOrRows.split('\n');
+  let totalPenerimaanPajak = 0;
+  let totalPengeluaranPajak = 0;
+
+  const extractMoneyNumbersFromBlock = (
+    combinedText: string,
+    anchorDate: string,
+    reconstructedRekFragment?: string | null
+  ): number[] => {
+    const textWithoutTechSpecs = combinedText
+      .replace(/\b\d{1,3}(?:\.\d{3})*\s*[-–]\s*\d{1,3}(?:\.\d{3})*\s*(?:VA|Watt|W|V|Volt|ml|gr|gram|kg|pcs|lembar|rim)?/gi, ' [SPEC_RANGE] ')
+      .replace(/\b\d{1,4}\s*(?:VA|Watt|Volt|ml|gr|gram|kg|pcs|lembar|rim|cm|meter|inch)\b/gi, ' [SPEC_UNIT] ');
+
+    const moneyRegex = /(?:\b|\s)(Rp\s*)?(\d{1,3}(?:\.\d{3})+(?:,\d+)?)(?:\s|$)/g;
+    const numbers: number[] = [];
+
+    for (const match of textWithoutTechSpecs.matchAll(moneyRegex)) {
+      const numStr = match[2];
+      const val = parseIDRNumber(numStr);
+      if (
+        val > 0 &&
+        numStr !== anchorDate &&
+        numStr !== reconstructedRekFragment &&
+        !(val < 100 && !match[1])
+      ) {
+        numbers.push(val);
+      }
+    }
+    return numbers;
+  };
+
   const rawEntries: Array<{
     tanggal: string;
     kodeKegiatan?: string;
@@ -175,6 +206,15 @@ export function mergeBKUWithRKAS(
     const noBukti = hasOfficialBnuNumber(rawNoBukti) ? rawNoBukti : '-';
 
     if (isNonBnuTaxOrUnwantedEntry(noBukti, combined)) {
+      const skippedNumbers = extractMoneyNumbersFromBlock(combined, block.anchorDate, null);
+      if (skippedNumbers.length > 0) {
+        const skippedAmount = skippedNumbers[0];
+        if (isTaxPemasukanEntry(combined)) {
+          totalPenerimaanPajak += skippedAmount;
+        } else {
+          totalPengeluaranPajak += skippedAmount;
+        }
+      }
       continue;
     }
 
@@ -232,26 +272,7 @@ export function mergeBKUWithRKAS(
     const isPemasukan = block.isSaldoAwal || isLegitimateBkuPemasukan(combined);
 
     // Extract IDR Amounts from money columns (protecting technical specifications like "1.301-2.200 VA", "900 VA")
-    // Hide technical specs temporarily to avoid false positive money matches
-    const textWithoutTechSpecs = combined
-      .replace(/\b\d{1,3}(?:\.\d{3})*\s*[-–]\s*\d{1,3}(?:\.\d{3})*\s*(?:VA|Watt|W|V|Volt|ml|gr|gram|kg|pcs|lembar|rim)?/gi, ' [SPEC_RANGE] ')
-      .replace(/\b\d{1,4}\s*(?:VA|Watt|Volt|ml|gr|gram|kg|pcs|lembar|rim|cm|meter|inch)\b/gi, ' [SPEC_UNIT] ');
-
-    const moneyRegex = /(?:\b|\s)(Rp\s*)?(\d{1,3}(?:\.\d{3})+(?:,\d+)?)(?:\s|$)/g;
-    const rawNumbers: number[] = [];
-
-    for (const match of textWithoutTechSpecs.matchAll(moneyRegex)) {
-      const numStr = match[2];
-      const val = parseIDRNumber(numStr);
-      if (
-        val > 0 &&
-        numStr !== block.anchorDate &&
-        numStr !== reconstructedRekFragment &&
-        !(val < 100 && !match[1])
-      ) {
-        rawNumbers.push(val);
-      }
-    }
+    const rawNumbers = extractMoneyNumbersFromBlock(combined, block.anchorDate, reconstructedRekFragment);
 
     let penerimaan = 0;
     let pengeluaran = 0;
@@ -294,27 +315,37 @@ export function mergeBKUWithRKAS(
       uraian = isPemasukan ? 'Saldo Kas / Bank' : `Transaksi ${noBukti !== '-' ? noBukti : 'Belanja'}`;
     }
 
-    if (
-      uraian &&
-      (penerimaan > 0 || pengeluaran > 0) &&
-      !isNonBnuTaxOrUnwantedEntry(noBukti, uraian) &&
-      !(isPemasukan && isUnwantedPemasukanEntry(uraian))
-    ) {
-      rawEntries.push({
-        tanggal: block.anchorDate,
-        kodeKegiatan,
-        kodeRekening,
-        noBukti,
-        uraian,
-        penerimaan,
-        pengeluaran,
-      });
+    if (uraian && (penerimaan > 0 || pengeluaran > 0)) {
+      const isTaxFiltered =
+        isNonBnuTaxOrUnwantedEntry(noBukti, uraian) ||
+        (isPemasukan && isUnwantedPemasukanEntry(uraian));
+
+      if (isTaxFiltered) {
+        if (penerimaan > 0) totalPenerimaanPajak += penerimaan;
+        if (pengeluaran > 0) totalPengeluaranPajak += pengeluaran;
+      } else {
+        rawEntries.push({
+          tanggal: block.anchorDate,
+          kodeKegiatan,
+          kodeRekening,
+          noBukti,
+          uraian,
+          penerimaan,
+          pengeluaran,
+        });
+      }
     }
   }
 
   // If no lines parsed (e.g. invalid text), return standard fallback or empty
   if (rawEntries.length === 0) {
-    return [];
+    return {
+      transactions: [],
+      taxSummary: {
+        totalPenerimaanPajak,
+        totalPengeluaranPajak,
+      },
+    };
   }
 
   // Group into Parent-Child according to Rule 2, 3, 4, 5
@@ -430,7 +461,25 @@ export function mergeBKUWithRKAS(
   console.log('✅ HASIL AKHIR DARI TEKS DOKUMEN:', result);
   console.groupEnd();
 
-  return result;
+  return {
+    transactions: result,
+    taxSummary: {
+      totalPenerimaanPajak,
+      totalPengeluaranPajak,
+    },
+  };
+}
+
+// Merge raw BKU lines with parsed RKAS catalog according to 5 strict rules
+export function mergeBKUWithRKAS(
+  bkuTextOrRows: string,
+  rkasList: RKASItem[] = rkasFebruaryCatalog,
+  options?: {
+    targetMonthIndex?: number;
+    monthlyArchives?: Record<number, MonthlyArchive | null>;
+  }
+): TransaksiBKU[] {
+  return mergeBKUWithRKASDetailed(bkuTextOrRows, rkasList, options).transactions;
 }
 
 // Parse Excel or CSV file

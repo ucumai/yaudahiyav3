@@ -3,10 +3,10 @@ import { Upload, FileText, Sparkles, AlertTriangle, Check, RefreshCw, X, FileSpr
 import * as XLSX from 'xlsx';
 import { processUploadedFile, FilePayload } from '../utils/fileHelpers';
 import { sampleBKUText, sampleRKASText } from '../data/sampleTextData';
-import { TransaksiBKU, SchoolMetadata, RKASItem, MonthlyArchive } from '../types';
+import { TransaksiBKU, SchoolMetadata, RKASItem, MonthlyArchive, BkuTaxSummary } from '../types';
 import { parseBKUExcelWorkbook, parseRKASExcelWorkbook } from '../utils/excelBkuParser';
 import { parseBKUPDFPrecision, parseRKASPDFPrecision } from '../utils/pdfPrecisionParser';
-import { mergeBKUWithRKAS, parseRKASText } from '../utils/documentParser';
+import { mergeBKUWithRKASDetailed, parseRKASText } from '../utils/documentParser';
 import { rkasFebruaryCatalog } from '../utils/rkasCatalog';
 import { useSchool } from '../context/SchoolContext';
 
@@ -17,7 +17,8 @@ interface UploadModalProps {
     data: TransaksiBKU[],
     customMetadata?: Partial<SchoolMetadata>,
     fileInfo?: { bkuFileName?: string; rkasFileName?: string },
-    rkasItems?: RKASItem[]
+    rkasItems?: RKASItem[],
+    taxSummary?: BkuTaxSummary
   ) => void;
   monthlyStore?: Record<number, MonthlyArchive | null>;
   activeMonthIndex?: number;
@@ -146,7 +147,8 @@ export const UploadModal: React.FC<UploadModalProps> = ({
               bkuFileName: bkuFileName || undefined,
               rkasFileName: rkasFileName || undefined
             },
-            customRkasCatalog
+            customRkasCatalog,
+            excelParsedResult.taxSummary
           );
           onClose();
           return;
@@ -190,7 +192,8 @@ export const UploadModal: React.FC<UploadModalProps> = ({
               bkuFileName: bkuFileName || undefined,
               rkasFileName: rkasFileName || undefined
             },
-            customRkasCatalog
+            customRkasCatalog,
+            pdfResult.taxSummary
           );
           onClose();
           return;
@@ -209,16 +212,17 @@ export const UploadModal: React.FC<UploadModalProps> = ({
           const parsed = parseRKASText(rkasText.trim(), activeMonthIndex);
           if (parsed.length > 0) customRkas = parsed;
         }
-        const textResult = mergeBKUWithRKAS(bkuText.trim(), customRkas, parseOptions);
-        if (textResult.length > 0) {
+        const textResult = mergeBKUWithRKASDetailed(bkuText.trim(), customRkas, parseOptions);
+        if (textResult.transactions.length > 0) {
           onDataGenerated(
-            textResult,
+            textResult.transactions,
             undefined,
             {
               bkuFileName: 'Teks BKU Manual',
               rkasFileName: rkasText.trim() ? 'Teks RKAS Manual' : undefined
             },
-            customRkas
+            customRkas,
+            textResult.taxSummary
           );
           onClose();
           return;

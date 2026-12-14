@@ -22,7 +22,8 @@ import {
   MonthlyArchive,
   RKASItem,
   SchoolRole,
-  SchoolSummary
+  SchoolSummary,
+  BkuTaxSummary
 } from './types';
 import {
   MONTH_NAMES_ID,
@@ -1264,7 +1265,8 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
     newData: TransaksiBKU[],
     newMetadata?: Partial<SchoolMetadata>,
     fileInfo?: { bkuFileName?: string; rkasFileName?: string },
-    rkasItems?: RKASItem[]
+    rkasItems?: RKASItem[],
+    taxSummary?: BkuTaxSummary
   ) => {
     if (readOnly) return;
     const classifiedData = ensureTransactionsClassification(newData);
@@ -1282,7 +1284,8 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
         bkuFileName: fileInfo?.bkuFileName,
         rkasFileName: fileInfo?.rkasFileName,
         rkasItems,
-        fallbackYear: activeYear
+        fallbackYear: activeYear,
+        taxSummary
       }
     );
 
@@ -1324,18 +1327,25 @@ export function SchoolWorkspace(props: SchoolWorkspaceProps) {
     setMonthlyStore((prev) => {
       const current = prev[activeMonthIndex];
       if (!current) return prev;
+      const nextPenerimaan = newData
+        .filter((d) => d.tipe_transaksi === 'Pemasukan')
+        .reduce((acc, curr) => acc + (curr.total_pemasukan_bku || 0), 0);
+      const nextPengeluaran = newData
+        .filter((d) => d.tipe_transaksi === 'Pengeluaran')
+        .reduce((acc, curr) => {
+          const rSum = curr.rincian_barang?.reduce((sub, r) => sub + (r.jumlah_transaksi || 0), 0) || 0;
+          return acc + (rSum > 0 ? rSum : (curr.total_pengeluaran_bku || 0));
+        }, 0);
       return {
         ...prev,
         [activeMonthIndex]: {
           ...current,
           data: newData,
-          totalTransaksi: newData.length,
-          totalPengeluaran: newData
-            .filter((d) => d.tipe_transaksi === 'Pengeluaran')
-            .reduce((acc, curr) => acc + curr.total_pengeluaran_bku, 0),
-          totalPemasukan: newData
-            .filter((d) => d.tipe_transaksi === 'Pemasukan')
-            .reduce((acc, curr) => acc + curr.total_pemasukan_bku, 0)
+          transactionCount: newData.length,
+          itemCount: newData.reduce((acc, d) => acc + (d.rincian_barang ? d.rincian_barang.length : 0), 0),
+          totalPengeluaran: nextPengeluaran,
+          totalPenerimaan: nextPenerimaan,
+          saldoAkhir: nextPenerimaan - nextPengeluaran
         }
       };
     });

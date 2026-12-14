@@ -249,21 +249,65 @@ export const TwelveMonthGrid: React.FC<TwelveMonthGridProps> = ({
                   )}
                 </div>
 
-                {/* Content: Nominal & Trx info */}
+                {/* Content: 3 Ringkasan Nominal BKU & Trx info */}
                 <div className="my-0.5">
                   {hasData ? (
-                    <div>
-                      <div className="text-[11px] font-mono font-bold text-emerald-300 truncate">
-                        {formatRupiah(archive.totalPengeluaran)}
-                      </div>
-                      <div className="text-[9px] text-slate-300 flex items-center gap-1 mt-0.5">
-                        <span>{archive.transactionCount} Trx</span>
-                        <span>•</span>
-                        <span className="text-blue-300">{archive.atkItemCount} ATK</span>
-                        <span>•</span>
-                        <span className="text-cyan-300">{archive.alkebItemCount} ALK</span>
-                      </div>
-                    </div>
+                    (() => {
+                      const totalMasukSemua =
+                        (archive.totalPenerimaan || 0) + (archive.totalPenerimaanPajak || 0);
+                      const totalKeluarSemua =
+                        (archive.totalPengeluaran || 0) + (archive.totalPengeluaranPajak || 0);
+                      const totalKeluarTanpaPajak = archive.totalPengeluaran || 0;
+
+                      return (
+                        <div className="space-y-0.5">
+                          <div
+                            className="flex items-center justify-between gap-1 text-[9.5px] leading-tight"
+                            title="Total Pemasukan + Pemasukan Pajak (sesuai BKU asli)"
+                          >
+                            <span className="text-slate-400 shrink-0">Masuk+Pjk</span>
+                            <span className="font-mono font-semibold text-sky-300 truncate tabular-nums">
+                              {formatRupiah(totalMasukSemua)}
+                            </span>
+                          </div>
+                          <div
+                            className="flex items-center justify-between gap-1 text-[9.5px] leading-tight"
+                            title="Total Pengeluaran + Pengeluaran Pajak (sesuai BKU asli)"
+                          >
+                            <span className="text-slate-400 shrink-0">Keluar+Pjk</span>
+                            <span className="font-mono font-semibold text-amber-300 truncate tabular-nums">
+                              {formatRupiah(totalKeluarSemua)}
+                            </span>
+                          </div>
+                          <div
+                            className="flex items-center justify-between gap-1 text-[10px] leading-tight pt-0.5 border-t border-white/10"
+                            title="Total Pengeluaran Tanpa Pajak (sesuai tabel aplikasi)"
+                          >
+                            <span className="text-slate-300 shrink-0 font-medium">Non-Pajak</span>
+                            <span className="font-mono font-bold text-emerald-300 truncate tabular-nums">
+                              {formatRupiah(totalKeluarTanpaPajak)}
+                            </span>
+                          </div>
+                          <div className="text-[9px] text-slate-300 flex items-center justify-between gap-1 pt-0.5">
+                            <div className="flex items-center gap-1 truncate">
+                              <span>{archive.transactionCount} Trx</span>
+                              <span>•</span>
+                              <span className="text-blue-300">{archive.atkItemCount} ATK</span>
+                              <span>•</span>
+                              <span className="text-cyan-300">{archive.alkebItemCount} ALK</span>
+                            </div>
+                            {!archive.hasTaxBreakdown && (
+                              <span
+                                className="text-[8px] text-amber-300/90 font-medium shrink-0"
+                                title="Upload ulang file BKU bulan ini agar rincian pajak ikut terhitung"
+                              >
+                                *Reupload
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()
                   ) : (
                     <p className="text-[10px] text-slate-400 italic truncate">
                       Belum ada BKU

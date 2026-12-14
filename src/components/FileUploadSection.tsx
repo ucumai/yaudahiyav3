@@ -15,8 +15,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { TransaksiBKU, RKASItem, SchoolMetadata, BKUValidationReport, MonthlyArchive } from '../types';
-import { mergeBKUWithRKAS, parseRKASText, parseExcelOrCsvFile } from '../utils/documentParser';
+import { TransaksiBKU, RKASItem, SchoolMetadata, BKUValidationReport, MonthlyArchive, BkuTaxSummary } from '../types';
+import { mergeBKUWithRKASDetailed, parseRKASText, parseExcelOrCsvFile } from '../utils/documentParser';
 import { rkasFebruaryCatalog, findMatchInRKAS } from '../utils/rkasCatalog';
 import { sampleBKUText, sampleRKASText } from '../data/sampleTextData';
 import { processUploadedFile, FilePayload } from '../utils/fileHelpers';
@@ -31,7 +31,8 @@ interface FileUploadSectionProps {
     data: TransaksiBKU[],
     customMetadata?: Partial<SchoolMetadata>,
     fileInfo?: { bkuFileName?: string; rkasFileName?: string },
-    rkasItems?: RKASItem[]
+    rkasItems?: RKASItem[],
+    taxSummary?: BkuTaxSummary
   ) => void;
   onResetDefault: () => void;
   onClearData: () => void;
@@ -250,6 +251,7 @@ export const FileUploadSection: React.FC<FileUploadSectionProps> = ({
       let generatedData: TransaksiBKU[] = [];
       let extractedMetadata: Partial<SchoolMetadata> | undefined = undefined;
       let reportedValidation: BKUValidationReport | null = null;
+      let extractedTaxSummary: BkuTaxSummary | undefined = undefined;
 
       const parseOptions = {
         targetMonthIndex: activeMonthIndex,
@@ -265,6 +267,7 @@ export const FileUploadSection: React.FC<FileUploadSectionProps> = ({
           if (excelResult.transactions && excelResult.transactions.length > 0) {
             generatedData = excelResult.transactions;
             extractedMetadata = excelResult.metadata;
+            extractedTaxSummary = excelResult.taxSummary;
           }
         } catch (excelErr) {
           console.warn('BKU Excel parser note:', excelErr);
@@ -279,6 +282,7 @@ export const FileUploadSection: React.FC<FileUploadSectionProps> = ({
             generatedData = precisionBku.transactions;
             extractedMetadata = precisionBku.metadata;
             reportedValidation = precisionBku.validation;
+            extractedTaxSummary = precisionBku.taxSummary;
           }
         } catch (pdfErr) {
           console.warn('BKU precision PDF parser note:', pdfErr);
@@ -289,7 +293,9 @@ export const FileUploadSection: React.FC<FileUploadSectionProps> = ({
       if (generatedData.length === 0) {
         const effectiveBkuText = (bkuText || bkuPayload?.text || '').trim();
         if (effectiveBkuText) {
-          generatedData = mergeBKUWithRKAS(effectiveBkuText, rkasCatalog, parseOptions);
+          const textResult = mergeBKUWithRKASDetailed(effectiveBkuText, rkasCatalog, parseOptions);
+          generatedData = textResult.transactions;
+          extractedTaxSummary = textResult.taxSummary;
         }
       }
 
@@ -334,7 +340,8 @@ export const FileUploadSection: React.FC<FileUploadSectionProps> = ({
             bkuFileName: bkuFile?.name || (bkuPayload?.name !== 'bku_sample.txt' ? bkuPayload?.name : undefined),
             rkasFileName: rkasFile?.name || (rkasPayload?.name !== 'rkas_sample.txt' ? rkasPayload?.name : undefined)
           },
-          rkasCatalog
+          rkasCatalog,
+          extractedTaxSummary
         );
 
         if (reportedValidation) {

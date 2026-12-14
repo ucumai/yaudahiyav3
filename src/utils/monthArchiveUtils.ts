@@ -1,4 +1,4 @@
-import { TransaksiBKU, SchoolMetadata, MonthlyArchive, RKASItem } from '../types';
+import { TransaksiBKU, SchoolMetadata, MonthlyArchive, RKASItem, BkuTaxSummary } from '../types';
 
 export const MONTH_NAMES_ID = [
   'Januari',
@@ -221,6 +221,7 @@ export function createMonthlyArchive(
     id?: string;
     rkasItems?: RKASItem[];
     fallbackYear?: string;
+    taxSummary?: BkuTaxSummary;
   }
 ): MonthlyArchive {
   const { bulanTahun, bulan, tahun } = detectMonthYearFromData(
@@ -274,6 +275,9 @@ export function createMonthlyArchive(
     },
     totalPenerimaan,
     totalPengeluaran,
+    totalPenerimaanPajak: options?.taxSummary?.totalPenerimaanPajak ?? 0,
+    totalPengeluaranPajak: options?.taxSummary?.totalPengeluaranPajak ?? 0,
+    hasTaxBreakdown: Boolean(options?.taxSummary),
     saldoAkhir: totalPenerimaan - totalPengeluaran,
     transactionCount: data.length,
     itemCount,

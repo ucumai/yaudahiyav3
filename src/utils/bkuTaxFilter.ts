@@ -102,6 +102,22 @@ export function isUnwantedPemasukanEntry(text?: string | null): boolean {
 }
 
 /**
+ * Menentukan apakah baris pajak/non-BNU merupakan pemasukan pajak (Terima/Pungut/Potong Pajak)
+ * vs pengeluaran pajak (Setor/Bayar Pajak).
+ */
+export function isTaxPemasukanEntry(text?: string | null): boolean {
+  const norm = normalizeBkuText(text);
+  if (!norm) return false;
+  if (/^(?:setor|setoran|bayar|pembayaran)\b/i.test(norm)) {
+    return false;
+  }
+  return (
+    /^(?:terima|pungut|pemungutan|potong|pemotongan)\b/i.test(norm) ||
+    /\b(?:terima\s+(?:ppn|pph|pajak|pembelian|pelaksanaan|pemeliharaan|pengadaan)|pungut\s+pajak|pemungutan\s+pajak)\b/i.test(norm)
+  );
+}
+
+/**
  * Mengecek apakah sebuah objek TransaksiBKU pada tabel terdeteksi sebagai pungut/bayar pajak
  * berdasarkan aturan tunggal 1 lapis berbasis No. BNU & pengecualian resmi.
  */

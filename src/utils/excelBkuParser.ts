@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { TransaksiBKU, RincianBarang, RKASItem, SchoolMetadata, MonthlyArchive } from '../types';
+import { TransaksiBKU, RincianBarang, RKASItem, SchoolMetadata, MonthlyArchive, BkuTaxSummary } from '../types';
 import { findMatchInRKAS, rkasFebruaryCatalog } from './rkasCatalog';
 import { parseIDRNumber } from './documentParser';
 import { MONTH_NAMES_ID } from './monthArchiveUtils';
@@ -8,6 +8,7 @@ import { CrossMonthMatchEngine, buildCumulativeRKASPool } from './crossMonthSmar
 import {
   hasOfficialBnuNumber,
   isNonBnuTaxOrUnwantedEntry,
+  isTaxPemasukanEntry,
   isUnwantedPemasukanEntry,
   isWhitelistedNonBnuEntry
 } from './bkuTaxFilter';
@@ -19,6 +20,7 @@ export interface ParsedExcelBKUResult {
   monthYearString: string;
   totalPemasukan: number;
   totalPengeluaran: number;
+  taxSummary: BkuTaxSummary;
 }
 
 /**
@@ -179,7 +181,11 @@ export function parseBKUExcelWorkbook(
       monthIndex: 2,
       monthYearString: 'Februari 2026',
       totalPemasukan: 0,
-      totalPengeluaran: 0
+      totalPengeluaran: 0,
+      taxSummary: {
+        totalPenerimaanPajak: 0,
+        totalPengeluaranPajak: 0
+      }
     };
   }
 
@@ -263,6 +269,8 @@ export function parseBKUExcelWorkbook(
   }
 
   const rawExtractedItems: RawExtractedItem[] = [];
+  let totalPenerimaanPajak = 0;
+  let totalPengeluaranPajak = 0;
 
   for (let r = startRow; r < rawRows.length; r++) {
     const row = rawRows[r];
@@ -317,11 +325,22 @@ export function parseBKUExcelWorkbook(
 
     // Pemasukan tanpa BNU hanya lolos jika merupakan penerimaan sah (Saldo Awal/Bank/Tunai, Dana BOSP/SiLPA, Bunga Bank)
     if (penerimaan > 0 && pengeluaran === 0 && !hasOfficialBnuNumber(standardizedNoBukti) && isUnwantedPemasukanEntry(uraian)) {
+      totalPenerimaanPajak += penerimaan;
       continue;
     }
 
     // Aturan tunggal: transaksi tanpa nomor BNU di luar pengecualian resmi otomatis dianggap pungut/bayar pajak
     if (isNonBnuTaxOrUnwantedEntry(standardizedNoBukti, uraian)) {
+      if (penerimaan > 0 && pengeluaran <= 0) {
+        totalPenerimaanPajak += penerimaan;
+      } else if (pengeluaran > 0 && penerimaan <= 0) {
+        totalPengeluaranPajak += pengeluaran;
+      } else if (penerimaan > 0 || pengeluaran > 0) {
+        if (penerimaan > 0) totalPenerimaanPajak += penerimaan;
+        if (pengeluaran > 0) totalPengeluaranPajak += pengeluaran;
+      } else if (isTaxPemasukanEntry(uraian)) {
+        // nothing to add when 0
+      }
       continue;
     }
 
@@ -556,7 +575,11 @@ export function parseBKUExcelWorkbook(
     monthIndex: detectedMonthIndex,
     monthYearString,
     totalPemasukan: totalPemasukanAcc,
-    totalPengeluaran: totalPengeluaranAcc
+    totalPengeluaran: totalPengeluaranAcc,
+    taxSummary: {
+      totalPenerimaanPajak,
+      totalPengeluaranPajak
+    }
   };
 }
 
